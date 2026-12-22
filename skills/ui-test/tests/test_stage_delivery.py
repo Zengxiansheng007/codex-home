@@ -175,3 +175,86 @@ def test_query_cannot_append_a_different_branch_to_a_sealed_result(tmp_path):
         report = query_history(sources, {"branch_id": "wrong"}, bindings=extra)
         assert "case_binding_mismatch" in {g["code"] for g in report["gaps"]}
         assert not any(h.get("result_status") == "passed" for h in report["hits"])
+
+
+def three_results(root, *, failed=False, missing='unreadable', corrupt=None):
+    source = sample(root)
+    plan = json.loads((root / "input.json").read_bytes())["plan"]
+    checks = plan["cases"][0]["steps"][0]["checks"]
+    checks.extend([dict(checks[0], id="count", expected=2, compare="at-least"),
+                   dict(checks[0], id="price", expected=0)])
+    plan.pop("plan_sha256")
+    plan["plan_sha256"] = fingerprint(plan)
+    write(root / "input.json", dict(plan=plan))
+    doc = json.loads(source.read_bytes())
+    case = doc["cases"][0]
+    for step in case["planned_steps"]:
+        step["case_plan_sha256"] = plan["plan_sha256"]
+    case["planned_steps"][0]["result_checks"] = checks
+    facts = root / "values.json"
+    first, = json.loads(facts.read_bytes())
+    first.update(case_plan_sha256=plan["plan_sha256"])
+    count = 1 if failed else 3
+    write(facts, [first, dict(first, id="count", value=count)])
+    results = case["steps"][0]["results"]
+    ref = results[0]["evidence"]
+    ref["sha256"] = digest(facts)
+    results.extend([dict(result_id="count", expected=2, actual=count,
+                         status="mismatch" if failed else "passed",
+                         evidence=dict(ref, pointer="/1/value")),
+                    dict(result_id="price", expected=0, status=missing, reason="no reading")])
+    case["steps"][0]["status"] = "failed" if failed else "blocked"
+    if corrupt:
+        corrupt(results)
+    write(source, doc)
+    refs = source.parent / "step-evidence.json"
+    proof = json.loads(refs.read_bytes())
+    proof["steps"][0]["status"] = case["steps"][0]["status"]
+    write(refs, dict(proof, source_sha256=digest(source)))
+    result = command("case-delivery", str(source))
+    assert result.returncode == 0, result.stderr
+    delivery = json.loads(result.stdout)
+    return [json.loads(Path(delivery[key]).read_bytes()) for key in ("case_index", "case_history")]
+
+
+def test_partial_step_keeps_each_result_and_any_known_failure(tmp_path):
+    for failed, missing in [(False, "unreadable"), (True, "not-run")]:
+        index, history = three_results(tmp_path / missing, failed=failed, missing=missing)
+        for record, key in [(index, "items"), (history, "hits")]:
+            assert not record["gaps"] and record["actions_taken"] == 0
+            first, second, third, later = record[key]
+            assert first["result_status"] == "passed" and first["actual"] is False
+            assert (second["result_status"], second["actual"]) == (
+                ("mismatch", 1) if failed else ("passed", 3))
+            assert (third["result_id"], third["result_status"], third["reason"]) == (
+                "price", missing, "no reading")
+            assert third["actual"] is None and third["result_evidence"] is None
+            assert later["result_status"] == "not-executed"
+
+
+def test_partial_step_cannot_claim_an_unproved_value(tmp_path):
+    cases = [
+        ("invented", 2, lambda rows: rows[2].update(actual=0)),
+        ("no-proof", 2, lambda rows: rows[2].update(status="passed", actual=0)),
+        ("wrong-proof", 1, lambda rows: rows[1]["evidence"].update(pointer="/0/value")),
+        ("wrong-verdict", 1, lambda rows: rows[1].update(status="passed")),
+    ]
+    for name, pos, corrupt in cases:
+        index, history = three_results(tmp_path / name, failed=True, corrupt=corrupt)
+        for record, key in [(index, "items"), (history, "hits")]:
+            item = record[key][pos]
+            assert item["result_status"] == "pending" and item["actual"] is None, name
+            assert record["gaps"] and record[key][0]["result_status"] == "passed"
+
+
+def test_changed_check_never_breaks_history_or_exposes_original_value(tmp_path):
+    from scripts.ui_test_core.evidence_query import query_history
+    index, _ = three_results(tmp_path, failed=True)
+    source = Path(index["path"]) / "observations.json"
+    doc = json.loads(source.read_bytes())
+    doc["cases"][0]["planned_steps"][0]["result_checks"][0].pop("id")
+    write(source, doc)
+    history = query_history([index], {"result_id": "available"})
+    assert "case_plan_mismatch" in {gap["code"] for gap in history["gaps"]}
+    row, = history["hits"]
+    assert row["result_status"] == "pending" and row["actual"] is None

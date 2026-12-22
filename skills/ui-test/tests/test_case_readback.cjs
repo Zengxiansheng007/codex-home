@@ -7,6 +7,21 @@ const crypto = require('node:crypto');
 const {bindCaseStep} = require('../scripts/case_readback.cjs');
 process.env.UI_TEST_CASE_ADAPTER = path.resolve(__dirname, '..');
 
+test('missing field cannot replace an already observed failure', async () => {
+  const {withFieldReadback} = require('../scripts/field_readback.cjs');
+  const field = {id:'qty', area:'Stock', areaSelector:'form', selector:'#qty',
+    wait:'visible', target:'Quantity', expected:2};
+  const page = {locator:()=>({evaluateAll:async()=>({controls:0,gap:'not visible'})})};
+  for (const [status, expected] of [['failed','failed'],['passed','blocked']]) {
+    const observe = withFieldReadback(async()=>({status,actual_result:'original response'}),
+      'explore',()=>[field]);
+    const result = await observe(page,{});
+    assert.equal(result.status,expected);
+    assert.match(result.actual_result,/original response.*qty.*not visible/);
+    assert.equal(Object.hasOwn(result.field_facts[0],'value'),false);
+  }
+});
+
 test('wrong source or missing fields stop before dispatch', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'case-plan-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));

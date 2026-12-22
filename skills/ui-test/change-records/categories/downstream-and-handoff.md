@@ -6,6 +6,10 @@
 
 ## Outline
 
+| Date | Change ID | Section | Change Type | Summary | Status |
+|---|---|---|---|---|---|
+| 2026-12-22 | [CR-20261222-117](../entries/2026/2026-12/CR-20261222-117-partial-readings.md) | 阶段索引与历史 | fixed | 分开返回原始观察、已核实值和缺口 | applied |
+
 | 工单 | 实现提交 | 影响 |
 | --- | --- | --- |
 | 2026-12-12 | CR-20261212-249 | 关联接口与回交 | changed | 功能用例接收、恢复和执行证据 | applied |
@@ -14,6 +18,16 @@
 | CR-20261130-208 | `4644550` | 用完整页面归属关联正式测试点，从用例标题继续打开生效详情。 |
 
 ## Detailed Records
+
+### CR-20261222-117 - 阶段索引与历史
+
+- **Section changed**　case-delivery、case-history
+- **Before**　有计划的单项缺少读值时仍可显示步骤概述为实值。
+- **After**　分开返回原始观察、已核实值和缺口。
+- **Why**　UI-TEST #117 Q4 要求逐项保留可核实的结果。
+- **Impact**　沿用同版计划和原结果字段。
+- **Validation**　以本地三项读值样本和错配反例核对。
+- **Detail record**　[CR-20261222-117](../entries/2026/2026-12/CR-20261222-117-partial-readings.md)
 
 ### CR-20261130-205
 

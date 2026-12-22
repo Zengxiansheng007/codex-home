@@ -8,10 +8,21 @@
 
 | Date | Change ID | Section | Change Type | Summary | Status |
 |---|---|---|---|---|---|
+| 2026-12-22 | [CR-20261222-117](../entries/2026/2026-12/CR-20261222-117-partial-readings.md) | 缺项说明 | fixed | 说明未读值、不符与错配的不同处置 | applied |
 | 2026-12-22 | [CR-20261222-251](../entries/2026/2026-12/CR-20261222-251-evidence-query.md) | EA-08 原件查询 | fixed | 核验项目报告及执行计划 | applied |
 | 2026-12-12 | CR-20261212-249 | references/case-session.md、scripts/ui_test_suite.py、scripts/ui_test_core | changed | 功能用例接收、恢复和执行证据 | applied |
 
 ## Detailed Records
+
+### CR-20261222-117 - 缺项说明
+
+- **Section changed**　references/case-delivery.md
+- **Before**　只提示核对状态。
+- **After**　说明未读值、不符与错配的不同处置。
+- **Why**　UI-TEST #117 Q4 要求逐项保留可核实的结果。
+- **Impact**　沿用同版计划和原结果字段。
+- **Validation**　以本地三项读值样本和错配反例核对。
+- **Detail record**　[CR-20261222-117](../entries/2026/2026-12/CR-20261222-117-partial-readings.md)
 
 ### CR-20261212-249 - 功能用例接收、恢复和执行证据
 

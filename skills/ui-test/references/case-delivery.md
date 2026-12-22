@@ -22,3 +22,5 @@ runId、attemptId 取本次宿主运行号和尝试号。values 复用本任务 
 绑定会在动作前核对原件、选区、指纹和执行器。每次回读在项目下生成独立的 case-facts 文件，保留事实、归属、具体值及字段定位，按原计划调用 case-verify。只记录已授权非敏感读值。用例、步骤、尝试和分支来自正式计划和宿主运行。若需要稳定对象标识，在绑定传入 objectId，并在实际回执中独立提供 object_id。不能用期望值替代现场身份。
 
 标准发布器在 stage.json 完成后执行 case-delivery。其输入是本次阶段的 observations.json，按计划枚举独立结果，含未执行项。输出的 case_index 和 case_history 给出机器文件路径。用 case-history 查询时将索引内容作为 sources 元素，scope 可按 branch_id 和 result_id 等缩小范围。检查 gaps 和每项 result_status。case_version 为业务版本，version 为既有执行版本，context_ref 指向本轮原始用例计划。旧记录缺省不补造。仅重建索引时在项目内调用 case-delivery，不重新执行。
+
+同一步缺少必要读值时，仍逐项核对计划中的结果。保留已证实的不符和独立读到的值。未读到的项按实际状态保留 unreadable、not-ready 或 not-run，不填 actual。步骤状态本身不能证明所有断言通过。没有已证实的不符且缺必要读值时，业务结论为未判定。已绑定计划的 passed 和 mismatch 须能查回原件中的同项实值并符合原比较规则。证据或判据错配时查看 pending 与 gaps，不用步骤描述代填。

@@ -8,6 +8,7 @@
 
 | Date | Change ID | Section | Change Type | Summary | Status |
 |---|---|---|---|---|---|
+| 2026-12-22 | [CR-20261222-117](../entries/2026/2026-12/CR-20261222-117-partial-readings.md) | 回读与查询 | fixed | 保留原失败，核对已绑定项的原件和比较结果 | applied |
 | 2026-12-22 | [CR-20261222-251](../entries/2026/2026-12/CR-20261222-251-evidence-query.md) | EA-08 原件查询 | fixed | 核验项目报告及执行计划 | applied |
 | 2026-12-13 | [CR-20261213-003](../entries/2026/2026-12/CR-20261213-003-recording-negative-fixtures.md) | 准备阶段录制与失败引用 | fixed | 保持录制与失败引用的负例覆盖 | validated |
 
@@ -19,6 +20,16 @@
 | CR-20261130-208 | `4644550` | 用完整页面归属关联正式测试点，从用例标题继续打开生效详情。 |
 
 ## Detailed Records
+
+### CR-20261222-117 - 回读与查询
+
+- **Section changed**　scripts/field_readback.cjs、scripts/ui_test_core/evidence_query.py 与测试
+- **Before**　缺项会覆盖已有失败，未读项可声称实值。
+- **After**　保留原失败，核对已绑定项的原件和比较结果。
+- **Why**　UI-TEST #117 Q4 要求逐项保留可核实的结果。
+- **Impact**　沿用同版计划和原结果字段。
+- **Validation**　以本地三项读值样本和错配反例核对。
+- **Detail record**　[CR-20261222-117](../entries/2026/2026-12/CR-20261222-117-partial-readings.md)
 
 ### CR-20261213-003 - 保持录制与失败引用的负例覆盖
 

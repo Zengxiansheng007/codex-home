@@ -300,6 +300,8 @@ def _stage(directory, problems, context, indexed=None):
                    "case_version": context.get("case_version"), "case_plan_sha256": context.get("case_plan_sha256"),
                    "context_ref": context.get("context_ref"), "version": version, "time": stage.get("started_at"),
                    "_approved": approved,
+                   "_checks": ({c["id"]: c for c in planned.get(step["step_id"], {}).get("result_checks", [])}
+                               if approved is not None else {}),
                    "_readings": step.get("results", []) if "results" in step else None,
                    "stage_status": stage.get("status"), "attempt_status": case.get("status"),
                    "source_branch_id": key[1], "result_id": None, "clause_ref": None,
@@ -412,14 +414,34 @@ def _result_reference(item, reading, gaps):
         gaps.append(_gap("invalid_result_evidence", record["path"], result_id=item["result_id"]))
 
 
-def _reading(item, binding, readings, multiple, gaps):
+def _consistent_reading(reading, check):
+    """A sealed case result needs a value and proof together, or an explicit gap."""
+    from .result_checks import COMPARISONS
+    if not check or any(k in reading and k in check and reading[k] != check[k] for k in ("source", "wait")):
+        return False
+    status, actual = reading.get("status"), reading.get("actual")
+    if status not in ("passed", "mismatch"):
+        return actual is None
+    ref = reading.get("evidence")
+    if actual is None or not isinstance(ref, dict) or not ref.get("file"):
+        return False
+    expected = check["expected"]
+    try:
+        compare = COMPARISONS[check.get("compare", "equal")]
+        matched = type(actual) is type(expected) and compare(actual, expected)
+    except (KeyError, TypeError):
+        return False
+    return matched == (status == "passed")
+
+
+def _reading(item, binding, readings, multiple, gaps, check):
     # The step status describes the whole action. A sibling result can have failed.
     item.update(result_status="pending", result_source="legacy_step", result_pointer=None)
     if item["status"] == "not-executed":
         item.update(result_status="not-executed", result_source="plan")
         return
     if readings is None:
-        if multiple:
+        if multiple or item.get("case_plan_sha256"):
             item["actual"] = None
             gaps.append(_gap("result_not_recorded", item["artifacts"]["observations.json"]["path"],
                              pointer=item["pointer"], result_id=item["result_id"]))
@@ -435,6 +457,7 @@ def _reading(item, binding, readings, multiple, gaps):
         identity = {k: item[k] for k in ("run_id", "case_id", "step_id", "attempt_id", "version")}
         identity.update(attempt_ref=item["attempt_id"], branch_id=item["source_branch_id"])
         if (all(reading.get(k, v) == v for k, v in identity.items())
+                and (not item.get("case_plan_sha256") or _consistent_reading(reading, check))
                 and status in ("passed", "mismatch", "not-ready", "not-run", "unreadable")
                 and (status not in ("passed", "mismatch") or reading.get("actual") is not None)
                 and "expected" in reading
@@ -475,7 +498,8 @@ def _result(row, binding, problems, readings, multiple):
                 item["action_count"] = count
         except (KeyError, TypeError, ValueError):
             gaps.append(_gap("invalid_action", action["path"]))
-    _reading(item, binding, readings, multiple, gaps)
+    check = item.pop("_checks").get(binding["result_id"])
+    _reading(item, binding, readings, multiple, gaps, check)
     item["gaps"] = row["gaps"] + gaps
     problems.extend(gaps)
     return item
@@ -524,6 +548,7 @@ def _bind(rows, bindings, gaps):
                 row["gaps"] = [*row["gaps"], issue]
                 mapped.pop(index, None)
         if index not in mapped:
+            row.pop("_checks")
             yield row
         for binding in mapped.get(index, []):
             yield _result(row, binding, gaps, readings, len(mapped[index]) > 1)
