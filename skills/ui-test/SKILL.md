@@ -10,7 +10,7 @@ description: Use when 用户需要从功能用例原稿和配套执行资料制�
 1. 仅评稿或查历史时按[查询约定](references/evidence-query.md)执行 `case-history request.json`。核对版本、对象和原图。补探走 [P1 事实交回](references/p1-return.md) 与 `case-probe`。已写成的 P1 沿用既有比对和 p1_handoff。
 2. `case-plan request.json` 接收同版 Markdown 与 Agent JSON，引用相对请求文件定位。需单例解析器时加 `--authoring` 指定同版编写包。按[输入检查](scripts/ui_test_core/case_intake.py)核对选区、角色、起点、数据、等级、调用、逐结果来源和停止条件。计划有缺口即停止相关动作。默认 explore，明确要求 Chrome 才选 explore-chrome。
 3. 核对批准的计划摘要、环境、任务、角色、操作及数据边界。私有视口和模型范围须单独核准。先在所选套件验证 Packet。只读不点击业务写入口。既有授权不自动转给新任务。运行期间依照[会话约定](references/case-session.md)保存值和回执。跨执行器共用一份任务账本。
-4. 按[两路字段回读](references/field-readback.md)逐项取证。Chrome 用官方 MCP 同一标签页独立回读，保留 prepare/publish。用 `case-verify` 复核计划及观察，逐项区分缺测、未就绪、无法读值、不符和符合。
+4. 优先按[原生绑定](references/case-delivery.md)交回逐项证据。Midscene 用原生业务断言，Chrome 由官方 MCP 操作后，Codex 从新页面状态核实预期。用户或用例要求的检查仍须执行，需要额外核对时才用[两路字段回读](references/field-readback.md)。保留 prepare/publish。用 `case-verify` 复核计划及观察，逐项区分缺测、未就绪、无法读值、不符和符合。
 5. 按所选套件原发布器封存各阶段。用 `case-index` 回交标准报告、原图及逐项映射。单列未跑范围、恢复停点及稳定性，管理端提示不能证明接收端送达。
 
 双路执行按[同版步骤绑定与发布后回查](references/case-delivery.md)接入。

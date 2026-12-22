@@ -1,5 +1,7 @@
 # 两路字段回读
 
+仅用于要求或需要的辅助读值。两条路线默认从[原生绑定](case-delivery.md)获取计划元数据。
+
 从当前已选套件的 `scripts/field_readback.cjs` 导入 `withFieldReadback` 和 `factsFromReadback`。仅在本轮已获准进入对应执行器后使用。选择器由主持人按本步已核实页面提供，字段检查从已绑定参数的执行计划读取。不要从截图猜标签，不能把定位器中的文字当作观察事实。
 
 ```js

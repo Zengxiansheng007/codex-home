@@ -23,6 +23,11 @@
 |---|---|---|---|---|---|
 | 2026-12-22 | CR-20261222-119 | downstream-and-handoff | changed | 核对原生断言的执行和用例分支 | applied |
 
+
+| Date | Change ID | Section | Change Type | Summary | Status |
+|---|---|---|---|---|---|
+| 2026-12-22 | CR-20261222-839 | downstream-and-handoff | changed | 允许双路线按同版计划直接绑定原生断言 | applied |
+
 ## Detailed Records
 
 ### CR-20261222-118 - 宿主预检交接
@@ -82,3 +87,13 @@
 - Impact: ui-test 的探索交接
 - Validation: test_native_mapping.py 先复现两路线共 12 项误收，修复后含两个正例在内 14 项全部符合；test_evidence_query.py 16 项通过。
 - Detail record: [CR-20261222-119](../entries/2026/2026-12/CR-20261222-119-integration.md)
+
+### CR-20261222-839 - 允许双路线按同版计划直接绑定原生断言
+
+- Section changed: SKILL.md, scripts/case_readback.cjs, tests/test_case_readback.cjs, references/case-delivery.md, references/field-readback.md
+- Before: 8aef898
+- After: 复用计划、版本、选区和动态值校验。显式 native 仅返回逐项元数据，不需字段定位。省略该选项时保留原有检查。实际读值由宿主原生断言提供。
+- Why: #117 与 #172 使用同一交付入口
+- Impact: ui-test 的探索交接
+- Validation: Node 七项含旧版隔离浏览器两项通过。以两条真实读值回核相同计划元数据，未追加操作。
+- Detail record: [CR-20261222-839](../entries/2026/2026-12/CR-20261222-839-integration.md)

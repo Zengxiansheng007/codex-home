@@ -16,7 +16,7 @@ function verify(request, python) {
   }));
 }
 
-function bindCaseStep({project, planFile, caseId, stepId, branchId, strategy, fields,
+function bindCaseStep({project, planFile, caseId, stepId, branchId, strategy, fields, native=false,
                        observeStep, python='python', objectId, runId, attemptId, values={}}) {
   const root = fs.realpathSync(project);
   const file = fs.realpathSync(path.resolve(root,planFile));
@@ -41,21 +41,25 @@ function bindCaseStep({project, planFile, caseId, stepId, branchId, strategy, fi
   }
   checkSources();
   const selected = plan.cases.find(c=>c.id===caseId)?.steps.filter(s=>s.id===stepId);
-  if (selected?.length !== 1 || !Array.isArray(fields) || fields.length !== selected[0].checks.length)
+  if (selected?.length !== 1 || typeof native !== 'boolean' ||
+      (native ? fields !== undefined || observeStep !== undefined
+        : !Array.isArray(fields) || fields.length !== selected[0].checks.length))
     throw Error('E_CASE_CHECKS');
   if (![runId,attemptId].every(x=>typeof x === 'string' && x.trim())) throw Error('E_CASE_ATTEMPT');
   const selection = {case_id:caseId,step_id:stepId};
   const inputs = structuredClone(values);
   const {checks,values:used} = verify({plan,prepare_step:selection,values:inputs},python);
+  const binding = {case_id:caseId, branch_id:branchId, plan_file:planFile};
+  if (Object.keys(used).length) binding.values = used;
+  if (objectId != null) binding.object_id = objectId;
+  const metadata = {result_checks:structuredClone(checks),case_plan_sha256:plan.plan_sha256,case_binding:binding};
+  // The selected route owns native observations. This adapter never dispatches.
+  if (native) return {metadata};
   const targets = checks.map(check => {
     const matches = fields.filter(f=>f.id===check.id);
     if (matches.length !== 1) throw Error('E_CASE_CHECKS');
     return {...matches[0], ...check};
   });
-  const binding = {case_id:caseId, branch_id:branchId, plan_file:planFile};
-  if (Object.keys(used).length) binding.values = used;
-  if (objectId != null) binding.object_id = objectId;
-  const metadata = {result_checks:structuredClone(checks),case_plan_sha256:plan.plan_sha256,case_binding:binding};
   const observe = withFieldReadback(observeStep, strategy, ()=>targets);
   async function readback(page, spec, action, options) {
     checkSources();

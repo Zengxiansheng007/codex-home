@@ -6,7 +6,22 @@
 
 预检仅回读原件与计划，成功返回 `{"validated": true}`，失败退出码为 2。无需运行目录，不生成报告或索引，不代表动作已获准。旧历史查询仍按原有约定处理。
 
-在执行器里按步骤调用 scripts/case_readback.cjs。每个检查项按 id 提供唯一定位。selector 和 areaSelector 指实际控件和可见区域。read 可选 value、text、checked、number。公用控件名称可显式声明 controlLabel，并用同一行唯一可见字段名确定对象。重复行、错名和多个候选均不能通过。无语义标签的只读文字可用唯一的类或 ID 选择器作为判据 target。
+## 原生绑定
+
+使用支持 v1.3 的宿主时，按原始预期分别准备本次动作和断言。两路均可从同一接口取得元数据。
+
+```js
+const {metadata} = bindCaseStep({
+  project, planFile, caseId, stepId, branchId, runId, attemptId, values,
+  strategy, objectId, native: true
+});
+```
+
+branchId 指原稿业务分支，宿主另存执行分支。将 metadata 展开到相应的执行步骤，保留原始业务目标、用例要求和逐项预期。原生模式只准备绑定，不接受 fields 或 observeStep，也不返回 readback。保留宿主 case-validate 和动作授权。Midscene 在当前页面完成操作和原生断言。Chrome 由官方 MCP 操作，Codex 根据操作后的新快照或原图判定。逐项原件随标准阶段发布。绑定成功不能证明动作或业务成功。用户或用例要求的技术检查不得省略。
+
+## 按需字段回读
+
+使用原有脚本路径时省略 native，按步骤调用 scripts/case_readback.cjs。每个检查项按 id 提供唯一定位。selector 和 areaSelector 指实际控件和可见区域。read 可选 value、text、checked、number。公用控件名称可显式声明 controlLabel，并用同一行唯一可见字段名确定对象。重复行、错名和多个候选均不能通过。无语义标签的只读文字可用唯一的类或 ID 选择器作为判据 target。
 
 ```js
 const {metadata, readback} = bindCaseStep({
@@ -23,7 +38,7 @@ record({...step, ...check, operation, action_actor:'midscene', action_count:disp
 
 runId、attemptId 取本次宿主运行号和尝试号。values 复用本任务 Session 的同一份运行值，缺变量时在动作前停止。只允许非敏感业务判据，绑定中仅保留判据引用的变量。唯一只读文本选择器记为 selector 归属，不能当作实际标签。
 
-绑定会在动作前核对原件、选区、指纹和执行器。每次回读在项目下生成独立的 case-facts 文件，保留事实、归属、具体值及字段定位，按原计划调用 case-verify。只记录已授权非敏感读值。用例、步骤、尝试和分支来自正式计划和宿主运行。若需要稳定对象标识，在绑定传入 objectId，并在实际回执中独立提供 object_id。不能用期望值替代现场身份。
+绑定会在动作前核对原件、选区、指纹和执行器。使用字段回读时在项目下生成独立的 case-facts 文件，保留事实、归属、具体值及字段定位，按原计划调用 case-verify。只记录已授权非敏感读值。用例、步骤、尝试和分支来自正式计划和宿主运行。若需要稳定对象标识，在绑定传入 objectId，并在实际回执中独立提供 object_id。不能用期望值替代现场身份。
 
 标准发布器在 stage.json 完成后执行 case-delivery。其输入是本次阶段的 observations.json，按计划枚举独立结果，含未执行项。输出的 case_index 和 case_history 给出机器文件路径。用 case-history 查询时将索引内容作为 sources 元素，scope 可按 branch_id 和 result_id 等缩小范围。检查 gaps 和每项 result_status。case_version 为业务版本，version 为既有执行版本，context_ref 指向本轮原始用例计划。旧记录缺省不补造。仅重建索引时在项目内调用 case-delivery，不重新执行。
 
