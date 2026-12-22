@@ -401,6 +401,21 @@ def _result_reference(item, reading, gaps):
             if (not isinstance(fact, dict) or fact.get("id") != item["result_id"]
                     or any(fact.get(k) != item[k] for k in identity)):
                 raise ValueError("wrong fact identity")
+            actor = reading.get("verification_actor")
+            if actor in ("midscene", "codex") or fact.get("verification_actor") in ("midscene", "codex"):
+                # History presents the authoring branch. In the host observation
+                # branch_id identifies the running branch, so the mapping is reversed.
+                tools = {"midscene": ("aiAssert",), "codex": ("take_snapshot", "take_screenshot")}
+                evidence = reading.get("assertion")
+                if (actor not in tools or fact.get("verification_actor") != actor
+                        or fact.get("strategy") != ("explore" if actor == "midscene" else "explore-chrome")
+                        or fact.get("branch_id") != item["source_branch_id"]
+                        or fact.get("source_branch_id") != item["branch_id"]
+                        or item.get("object_id") is not None and fact.get("object_id") != item["object_id"]
+                        or not isinstance(evidence, dict) or evidence.get("tool") not in tools[actor]
+                        or not evidence.get("execution_ref") or fact.get("assertion") != evidence
+                        or evidence.get("passed") is not (reading["status"] == "passed")):
+                    raise ValueError("wrong native observation")
         for part in parts:
             key = part.replace("~1", "/").replace("~0", "~")
             if isinstance(value, list):

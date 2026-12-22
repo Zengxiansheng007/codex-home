@@ -20,6 +20,11 @@
 | CR-20261130-205 | `08fe0a1` | 限定项目组与产品，按已生效的单例版本刷新产品总用例图。 |
 | CR-20261130-208 | `4644550` | 用完整页面归属关联正式测试点，从用例标题继续打开生效详情。 |
 
+
+| Date | Change ID | Section | Change Type | Summary | Status |
+|---|---|---|---|---|---|
+| 2026-12-22 | CR-20261222-119 | scripts-and-validation | changed | 核对原生断言的执行和用例分支 | applied |
+
 ## Detailed Records
 
 ### CR-20261222-118 - 预检与回归
@@ -81,3 +86,13 @@
 - Impact: 既有证据按来源版本解释。
 - Validation: tests/test_execution_bridge.py 和 tests/test_case_session.py 通过，真实只读稳定性单列。
 - Detail record: [CR-20261212-249](../entries/2026/2026-12/CR-20261212-249-case-execution.md)
+
+### CR-20261222-119 - 核对原生断言的执行和用例分支
+
+- Section changed: scripts/ui_test_core/evidence_query.py、tests/test_native_mapping.py
+- Before: c88d9b2
+- After: 区分宿主执行分支和功能用例分支。按原件复核原生工具、结果归属、业务对象、断言者和执行引用，同值不允许跨分支或对象借用。沿用旧回执格式。
+- Why: #117 与 #172 使用同一交付入口
+- Impact: ui-test 的探索交接
+- Validation: test_native_mapping.py 先复现两路线共 12 项误收，修复后含两个正例在内 14 项全部符合；test_evidence_query.py 16 项通过。
+- Detail record: [CR-20261222-119](../entries/2026/2026-12/CR-20261222-119-integration.md)
