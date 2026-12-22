@@ -2,7 +2,34 @@
 from copy import deepcopy
 from operator import eq, ge, le
 
-COMPARISONS = {"equal": eq, "at-least": ge, "at-most": le, "contains": lambda a, b: b in a}
+
+def _guard_nested(a, b):
+    # Python compares booleans as 0/1 even inside JSON arrays and objects.
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and isinstance(a, bool) != isinstance(b, bool):
+        raise TypeError("mixed boolean and number")
+    if isinstance(a, list) and isinstance(b, list):
+        for left, right in zip(a, b):
+            _guard_nested(left, right)
+    elif isinstance(a, dict) and isinstance(b, dict):
+        for key in a.keys() & b.keys():
+            _guard_nested(a[key], b[key])
+
+
+def _checked(op):
+    def compare(actual, expected):
+        _guard_nested(actual, expected)
+        return op(actual, expected)
+    return compare
+
+
+def _contains(actual, expected):
+    if isinstance(actual, list):
+        for item in actual:
+            _guard_nested(item, expected)
+    return expected in actual
+
+
+COMPARISONS = {"equal": _checked(eq), "contains": _contains, "at-least": _checked(ge), "at-most": _checked(le)}
 
 
 def _judge(check, facts):
@@ -36,7 +63,6 @@ def _judge(check, facts):
         return finish("unreadable", "缺少可证实的同行关系")
     if "value" not in fact or fact["value"] is None:
         return finish("unreadable", "没有读到值")
-    result["actual"] = fact["value"]
     compare = check.get("compare", "equal")
     if compare not in COMPARISONS:
         raise ValueError("Unknown comparator: " + compare)
@@ -45,6 +71,7 @@ def _judge(check, facts):
                    and COMPARISONS[compare](fact["value"], check["expected"]))
     except TypeError:
         return finish("unreadable", "值无法比较")
+    result["actual"] = fact["value"]
     return finish("passed","实际值符合判据") if matched else finish("mismatch","已读到不符的业务值")
 
 

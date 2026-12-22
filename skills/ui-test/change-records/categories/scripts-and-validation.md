@@ -30,6 +30,11 @@
 |---|---|---|---|---|---|
 | 2026-12-22 | CR-20261222-839 | scripts-and-validation | changed | 允许双路线按同版计划直接绑定原生断言 | applied |
 
+
+| Date | Change ID | Section | Change Type | Summary | Status |
+|---|---|---|---|---|---|
+| 2026-12-22 | CR-20261222-904 | scripts-and-validation | changed | 统一原生比较与适配层历史查询的嵌套值类型 | applied |
+
 ## Detailed Records
 
 ### CR-20261222-118 - 预检与回归
@@ -111,3 +116,13 @@
 - Impact: ui-test 的探索交接
 - Validation: Node 七项含旧版隔离浏览器两项通过。以两条真实读值回核相同计划元数据，未追加操作。
 - Detail record: [CR-20261222-839](../entries/2026/2026-12/CR-20261222-839-integration.md)
+
+### CR-20261222-904 - 统一原生比较与适配层历史查询的嵌套值类型
+
+- Section changed: scripts/ui_test_core/result_checks.py, tests/test_comparison_types.py
+- Before: d5bbecd
+- After: 布尔与数值在数组和对象内不可互作证明。跨类型证据保留引用并标为不可读，不允许将错误的通过写回。
+- Why: #117 与 #172 使用同一交付入口
+- Impact: ui-test 的探索交接
+- Validation: 两路 8 个布尔反例由失败转为通过，2704 组原生、宿主与适配层对照结果一致
+- Detail record: [CR-20261222-904](../entries/2026/2026-12/CR-20261222-904-integration.md)
