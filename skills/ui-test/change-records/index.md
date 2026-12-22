@@ -2,6 +2,8 @@
 
 ## Latest Changes
 
+- [CR-20261222-118 在运行目录创建前核对逐项绑定](entries/2026/2026-12/CR-20261222-118-case-preflight.md) · applied
+
 - [CR-20261222-117 必要读值缺项时保留已核实的结果](entries/2026/2026-12/CR-20261222-117-partial-readings.md) · applied
 
 - [CR-20261222-251 核对项目报告和冻结执行计划](entries/2026/2026-12/CR-20261222-251-evidence-query.md) · applied

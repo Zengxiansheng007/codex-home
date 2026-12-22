@@ -8,11 +8,22 @@
 
 | Date | Change ID | Section | Change Type | Summary | Status |
 |---|---|---|---|---|---|
+| 2026-12-22 | [CR-20261222-118](../entries/2026/2026-12/CR-20261222-118-case-preflight.md) | 预检使用说明 | added | 说明独立业务分支和只读输入 | applied |
 | 2026-12-22 | [CR-20261222-117](../entries/2026/2026-12/CR-20261222-117-partial-readings.md) | 缺项说明 | fixed | 说明未读值、不符与错配的不同处置 | applied |
 | 2026-12-22 | [CR-20261222-251](../entries/2026/2026-12/CR-20261222-251-evidence-query.md) | EA-08 原件查询 | fixed | 核验项目报告及执行计划 | applied |
 | 2026-12-12 | CR-20261212-249 | references/case-session.md、scripts/ui_test_suite.py、scripts/ui_test_core | changed | 功能用例接收、恢复和执行证据 | applied |
 
 ## Detailed Records
+
+### CR-20261222-118 - 预检使用说明
+
+- **Section changed**　references/case-delivery.md
+- **Before**　只有封存后才能回查逐项绑定。
+- **After**　说明独立业务分支和只读输入。
+- **Why**　宿主需在运行目录创建前识别错配。
+- **Impact**　保留原查询和交付约定。
+- **Validation**　离线预检与回归 77 项、11 个子测试通过。
+- **Detail record**　[CR-20261222-118](../entries/2026/2026-12/CR-20261222-118-case-preflight.md)
 
 ### CR-20261222-117 - 缺项说明
 

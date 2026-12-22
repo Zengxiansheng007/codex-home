@@ -61,6 +61,19 @@ def main(argv=None):
     parser.add_argument("args", nargs=argparse.REMAINDER)
     options = parser.parse_args(argv)
     try:
+        if options.command == "case-validate":
+            from ui_test_core.case_delivery import validate_projection
+            from ui_test_core.case_intake import _strict_object
+            if len(options.args) != 1:
+                parser.exit(2, "E_CASE_PROJECT_REQUIRED\n")
+            try:
+                validate_projection(options.args[0], json.load(sys.stdin, object_pairs_hook=_strict_object))
+            except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError) as exc:
+                # Do not echo source paths, data or untrusted JSON in the host's log.
+                code = str(exc) if isinstance(exc, ValueError) and str(exc).startswith("E_CASE_") else "E_CASE_INVALID_INPUT"
+                parser.exit(2, code + "\n")
+            print(json.dumps({"validated": True}))
+            return 0
         if options.command == "case-delivery":
             from ui_test_core.case_delivery import deliver
             if len(options.args) != 1:

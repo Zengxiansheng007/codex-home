@@ -8,6 +8,7 @@
 
 | Date | Change ID | Section | Change Type | Summary | Status |
 |---|---|---|---|---|---|
+| 2026-12-22 | [CR-20261222-118](../entries/2026/2026-12/CR-20261222-118-case-preflight.md) | 宿主预检交接 | added | 由宿主另给批准的业务分支 | applied |
 | 2026-12-22 | [CR-20261222-117](../entries/2026/2026-12/CR-20261222-117-partial-readings.md) | 阶段索引与历史 | fixed | 分开返回原始观察、已核实值和缺口 | applied |
 
 | 工单 | 实现提交 | 影响 |
@@ -18,6 +19,16 @@
 | CR-20261130-208 | `4644550` | 用完整页面归属关联正式测试点，从用例标题继续打开生效详情。 |
 
 ## Detailed Records
+
+### CR-20261222-118 - 宿主预检交接
+
+- **Section changed**　case-validate
+- **Before**　只有封存后才能回查逐项绑定。
+- **After**　由宿主另给批准的业务分支。
+- **Why**　宿主需在运行目录创建前识别错配。
+- **Impact**　保留原查询和交付约定。
+- **Validation**　离线预检与回归 77 项、11 个子测试通过。
+- **Detail record**　[CR-20261222-118](../entries/2026/2026-12/CR-20261222-118-case-preflight.md)
 
 ### CR-20261222-117 - 阶段索引与历史
 

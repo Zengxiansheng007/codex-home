@@ -8,6 +8,7 @@
 
 | Date | Change ID | Section | Change Type | Summary | Status |
 |---|---|---|---|---|---|
+| 2026-12-22 | [CR-20261222-118](../entries/2026/2026-12/CR-20261222-118-case-preflight.md) | 预检与回归 | added | 复用计划和逐项判据，预检旧版同源材料 | applied |
 | 2026-12-22 | [CR-20261222-117](../entries/2026/2026-12/CR-20261222-117-partial-readings.md) | 回读与查询 | fixed | 保留原失败，核对已绑定项的原件和比较结果 | applied |
 | 2026-12-22 | [CR-20261222-251](../entries/2026/2026-12/CR-20261222-251-evidence-query.md) | EA-08 原件查询 | fixed | 核验项目报告及执行计划 | applied |
 | 2026-12-13 | [CR-20261213-003](../entries/2026/2026-12/CR-20261213-003-recording-negative-fixtures.md) | 准备阶段录制与失败引用 | fixed | 保持录制与失败引用的负例覆盖 | validated |
@@ -20,6 +21,16 @@
 | CR-20261130-208 | `4644550` | 用完整页面归属关联正式测试点，从用例标题继续打开生效详情。 |
 
 ## Detailed Records
+
+### CR-20261222-118 - 预检与回归
+
+- **Section changed**　scripts/ui_test_suite.py、scripts/ui_test_core/case_delivery.py、tests/test_case_validate.py
+- **Before**　只有封存后才能回查逐项绑定。
+- **After**　复用计划和逐项判据，预检旧版同源材料。
+- **Why**　宿主需在运行目录创建前识别错配。
+- **Impact**　保留原查询和交付约定。
+- **Validation**　离线预检与回归 77 项、11 个子测试通过。
+- **Detail record**　[CR-20261222-118](../entries/2026/2026-12/CR-20261222-118-case-preflight.md)
 
 ### CR-20261222-117 - 回读与查询
 

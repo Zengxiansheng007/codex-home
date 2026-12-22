@@ -2,6 +2,10 @@
 
 调用方选择受信任的 UI_TEST_SUITE 和 UI_TEST_CASE_ADAPTER 绝对目录，仅对本次进程生效。不要从用户提供的 JSON 里取程序路径。先用本包的 ui_test_suite.py --suite <宿主> case-plan <请求> 核对材料和选区，输出保存为项目内的 planFile。动作前保留 Session 和宿主的核准检查。不要把评审稿当执行输入。
 
+宿主在运行前调用 `python -B -X utf8 scripts/ui_test_suite.py case-validate <项目绝对目录>`。从标准输入传入 UTF-8 JSON，包含 stage（midscene 或 explore-chrome）、run_id 和 cases。每例提供 case_id、宿主 branch_id、业务 source_branch_id、attempt_ref 和按原顺序排列的完整 planned_steps。每步含 step_id、result_checks、case_binding 和 case_plan_sha256。业务分支取自已批准的 original_case.source_branch_id，与 case_binding.branch_id 及原稿和判据中已声明的业务分支逐项核对。宿主独立核准计划指纹及本次实参，不能从待核回执反推批准值。
+
+预检仅回读原件与计划，成功返回 `{"validated": true}`，失败退出码为 2。无需运行目录，不生成报告或索引，不代表动作已获准。旧历史查询仍按原有约定处理。
+
 在执行器里按步骤调用 scripts/case_readback.cjs。每个检查项按 id 提供唯一定位。selector 和 areaSelector 指实际控件和可见区域。read 可选 value、text、checked、number。公用控件名称可显式声明 controlLabel，并用同一行唯一可见字段名确定对象。重复行、错名和多个候选均不能通过。无语义标签的只读文字可用唯一的类或 ID 选择器作为判据 target。
 
 ```js
