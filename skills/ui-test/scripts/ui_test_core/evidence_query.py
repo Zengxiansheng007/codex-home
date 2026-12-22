@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+from .result_checks import COMPARISONS, same_value
+
 
 _FILES = ("stage.json", "observations.json", "step-evidence.json", "execution-summary.json",
           "evidence-index.json", "report.html")
@@ -399,7 +401,7 @@ def _result_reference(item, reading, gaps):
             fact = value[int(parts[0])]
             identity = ("run_id", "attempt_id", "case_id", "step_id", "case_plan_sha256")
             if (not isinstance(fact, dict) or fact.get("id") != item["result_id"]
-                    or any(fact.get(k) != item[k] for k in identity)):
+                    or any(not same_value(fact.get(k), item[k]) for k in identity)):
                 raise ValueError("wrong fact identity")
             actor = reading.get("verification_actor")
             if actor in ("midscene", "codex") or fact.get("verification_actor") in ("midscene", "codex"):
@@ -411,9 +413,9 @@ def _result_reference(item, reading, gaps):
                         or fact.get("strategy") != ("explore" if actor == "midscene" else "explore-chrome")
                         or fact.get("branch_id") != item["source_branch_id"]
                         or fact.get("source_branch_id") != item["branch_id"]
-                        or item.get("object_id") is not None and fact.get("object_id") != item["object_id"]
+                        or item.get("object_id") is not None and not same_value(fact.get("object_id"), item["object_id"])
                         or not isinstance(evidence, dict) or evidence.get("tool") not in tools[actor]
-                        or not evidence.get("execution_ref") or fact.get("assertion") != evidence
+                        or not evidence.get("execution_ref") or not same_value(fact.get("assertion"), evidence)
                         or evidence.get("passed") is not (reading["status"] == "passed")):
                     raise ValueError("wrong native observation")
         for part in parts:
@@ -423,7 +425,7 @@ def _result_reference(item, reading, gaps):
                     raise ValueError("invalid array index")
                 key = int(key)
             value = value[key]
-        if type(value) is not type(reading["actual"]) or value != reading["actual"]:
+        if not same_value(value, reading["actual"]):
             raise ValueError("readback mismatch")
     except (ValueError, KeyError, IndexError, TypeError):
         gaps.append(_gap("invalid_result_evidence", record["path"], result_id=item["result_id"]))
@@ -431,8 +433,8 @@ def _result_reference(item, reading, gaps):
 
 def _consistent_reading(reading, check):
     """A sealed case result needs a value and proof together, or an explicit gap."""
-    from .result_checks import COMPARISONS
-    if not check or any(k in reading and k in check and reading[k] != check[k] for k in ("source", "wait")):
+    if not check or any(k in reading and k in check and not same_value(reading[k], check[k])
+                        for k in ("source", "wait", "expected")):
         return False
     status, actual = reading.get("status"), reading.get("actual")
     if status not in ("passed", "mismatch"):
@@ -471,14 +473,12 @@ def _reading(item, binding, readings, multiple, gaps, check):
         status = reading.get("status")
         identity = {k: item[k] for k in ("run_id", "case_id", "step_id", "attempt_id", "version")}
         identity.update(attempt_ref=item["attempt_id"], branch_id=item["source_branch_id"])
-        if (all(reading.get(k, v) == v for k, v in identity.items())
+        if (all(same_value(reading.get(k, v), v) for k, v in identity.items())
                 and (not item.get("case_plan_sha256") or _consistent_reading(reading, check))
                 and status in ("passed", "mismatch", "not-ready", "not-run", "unreadable")
                 and (status not in ("passed", "mismatch") or reading.get("actual") is not None)
                 and "expected" in reading
-                and ("expected" not in binding or
-                     type(binding["expected"]) is type(reading["expected"])
-                     and binding["expected"] == reading["expected"])):
+                and ("expected" not in binding or same_value(binding["expected"], reading["expected"]))):
             item.update(result_pointer=f'{item["pointer"]}/results/{index}',
                         expected=reading["expected"], reason=reading.get("reason"),
                         result_evidence=reading.get("evidence"))
@@ -537,7 +537,7 @@ def _bind(rows, bindings, gaps):
             row = rows[index]
             if binding.get("version") and binding["version"] != row.get("version"):
                 issue = "version_mismatch"
-            elif row["status"] != "not-executed" and any(binding.get(k) is not None and binding[k] != row.get(k)
+            elif row["status"] != "not-executed" and any(binding.get(k) is not None and not same_value(binding[k], row.get(k))
                      for k in ("object_id", "object_ref")):
                 issue = "object_conflict"
             elif any(b["branch_id"] == binding["branch_id"] and b["result_id"] == binding["result_id"]

@@ -33,6 +33,11 @@
 |---|---|---|---|---|---|
 | 2026-12-22 | CR-20261222-904 | downstream-and-handoff | changed | 统一原生比较与适配层历史查询的嵌套值类型 | applied |
 
+
+| Date | Change ID | Section | Change Type | Summary | Status |
+|---|---|---|---|---|---|
+| 2026-12-22 | CR-20261222-914 | downstream-and-handoff | changed | 逐项判据及历史原件按嵌套类型核对 | applied |
+
 ## Detailed Records
 
 ### CR-20261222-118 - 宿主预检交接
@@ -112,3 +117,13 @@
 - Impact: ui-test 的探索交接
 - Validation: 两路 8 个布尔反例由失败转为通过，2704 组原生、宿主与适配层对照结果一致
 - Detail record: [CR-20261222-904](../entries/2026/2026-12/CR-20261222-904-integration.md)
+
+### CR-20261222-914 - 逐项判据及历史原件按嵌套类型核对
+
+- Section changed: scripts/ui_test_core/case_intake.py, result_checks.py, evidence_query.py, tests/test_comparison_types.py
+- Before: b951afd
+- After: 选区声明、控件归属、回执、索引与原始读值按层核对类型。历史回查遇布尔值与数值替换时保留缺口，原封存不改写。
+- Why: #117 与 #172 使用同一交付入口
+- Impact: ui-test 的探索交接
+- Validation: pytest test_comparison_types.py test_evidence_query.py test_case_intake.py test_case_validate.py test_case_session.py
+- Detail record: [CR-20261222-914](../entries/2026/2026-12/CR-20261222-914-integration.md)

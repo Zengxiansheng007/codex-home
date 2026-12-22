@@ -4,7 +4,7 @@ from operator import eq, ge, le
 
 
 def _guard_nested(a, b):
-    # Python compares booleans as 0/1 even inside JSON arrays and objects.
+    # Python 默认把布尔值等同于数字 0 或 1，数组和对象内也要检查。
     if isinstance(a, (int, float)) and isinstance(b, (int, float)) and isinstance(a, bool) != isinstance(b, bool):
         raise TypeError("mixed boolean and number")
     if isinstance(a, list) and isinstance(b, list):
@@ -13,6 +13,17 @@ def _guard_nested(a, b):
     elif isinstance(a, dict) and isinstance(b, dict):
         for key in a.keys() & b.keys():
             _guard_nested(a[key], b[key])
+
+
+def same_value(left, right):
+    """逐层核对判据与事实的类型和值，不使用业务比较器判定来源身份。"""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(same_value(v, right[k]) for k, v in left.items())
+    if isinstance(left, list):
+        return len(left) == len(right) and all(same_value(a, b) for a, b in zip(left, right))
+    return left == right
 
 
 def _checked(op):
@@ -47,17 +58,17 @@ def _judge(check, facts):
         return finish("not-ready", "等待条件未满足")
     if fact.get("ready") is not True or not result["evidence"]:
         return finish("unreadable", "缺就绪状态或回读依据")
-    if not check.get("area") or check["area"] != fact.get("area") or fact.get("controls") != 1:
+    if not check.get("area") or not same_value(check["area"], fact.get("area")) or not same_value(fact.get("controls"), 1):
         return finish("unreadable", "区域或唯一控件无法核实")
     target = check.get("target")
-    if not target or (fact.get("label") and fact["label"] != target):
+    if not target or (fact.get("label") and not same_value(fact["label"], target)):
         return finish("unreadable", "目标标签不符")
-    if fact.get("label") == target:
+    if same_value(fact.get("label"), target):
         result["ownership"] = "label"
     elif fact.get("text_selector") == target and target.startswith((".", "#")):
         result["ownership"] = "selector"
-    elif (fact.get("field") == target and fact.get("row")
-          and fact["row"] == fact.get("field_row")):
+    elif (same_value(fact.get("field"), target) and fact.get("row")
+          and same_value(fact["row"], fact.get("field_row"))):
         result["ownership"] = "same-row"
     else:
         return finish("unreadable", "缺少可证实的同行关系")
