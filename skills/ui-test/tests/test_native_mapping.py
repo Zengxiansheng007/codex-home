@@ -20,6 +20,8 @@ class NativeBranches(unittest.TestCase):
                             case_plan_sha256="a"*64, object_id="A")
                 item = dict(keys, branch_id="business",source_branch_id="host",result_id="value",
                             artifacts={"observations.json":dict(path=str(stage / "observations.json"))})
+                stage_type = "explore-chrome" if verifier == "codex" else "midscene"
+                item.update(stage_type=stage_type, observation_stage=stage_type, verification_actor=verifier)
                 original = dict(keys,id="value",branch_id="host",source_branch_id="business",value=0,
                                 verification_actor=verifier,assertion=assertion,strategy=producer)
                 for changes in [{},{"branch_id":"B"},{"source_branch_id":"C"},{"object_id":"B"},
@@ -32,3 +34,11 @@ class NativeBranches(unittest.TestCase):
                         errors=[]
                         _result_reference(item,row,errors)
                         self.assertEqual(bool(errors),bool(changes))
+                        if not changes:
+                            other = "midscene" if stage_type == "explore-chrome" else "explore-chrome"
+                            for wrong in [dict(stage_type=other), dict(observation_stage=other),
+                                          dict(stage_type=other, observation_stage=other),
+                                          dict(verification_actor="playwright"), dict(verification_actor=None)]:
+                                errors = []
+                                _result_reference(dict(item, **wrong), row, errors)
+                                self.assertTrue(errors, wrong)
