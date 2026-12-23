@@ -301,6 +301,8 @@ def _stage(directory, problems, context, indexed=None):
                    "object_ref": step.get("object_ref") or (next(iter(refs)) if len(refs) == 1 else None),
                    "case_version": context.get("case_version"), "case_plan_sha256": context.get("case_plan_sha256"),
                    "context_ref": context.get("context_ref"), "version": version, "time": stage.get("started_at"),
+                   "stage_type": stage.get("stage_type"), "observation_stage": observed.get("stage"),
+                   "verification_actor": step.get("verification_actor"),
                    "_approved": approved,
                    "_checks": ({c["id"]: c for c in planned.get(step["step_id"], {}).get("result_checks", [])}
                                if approved is not None else {}),
@@ -404,12 +406,16 @@ def _result_reference(item, reading, gaps):
                     or any(not same_value(fact.get(k), item[k]) for k in identity)):
                 raise ValueError("wrong fact identity")
             actor = reading.get("verification_actor")
-            if actor in ("midscene", "codex") or fact.get("verification_actor") in ("midscene", "codex"):
+            if any(x in ("midscene", "codex") for x in
+                   (actor, fact.get("verification_actor"), item.get("verification_actor"))):
                 # History presents the authoring branch. In the host observation
                 # branch_id identifies the running branch, so the mapping is reversed.
                 tools = {"midscene": ("aiAssert",), "codex": ("take_snapshot", "take_screenshot")}
                 evidence = reading.get("assertion")
+                stage = {"codex": "explore-chrome", "midscene": "midscene"}.get(actor)
                 if (actor not in tools or fact.get("verification_actor") != actor
+                        or item.get("verification_actor") != actor
+                        or item.get("stage_type") != stage or item.get("observation_stage") != stage
                         or fact.get("strategy") != ("explore" if actor == "midscene" else "explore-chrome")
                         or fact.get("branch_id") != item["source_branch_id"]
                         or fact.get("source_branch_id") != item["branch_id"]

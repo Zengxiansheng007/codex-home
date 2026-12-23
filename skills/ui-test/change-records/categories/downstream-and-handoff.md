@@ -37,6 +37,7 @@
 | Date | Change ID | Section | Change Type | Summary | Status |
 |---|---|---|---|---|---|
 | 2026-12-22 | CR-20261222-914 | downstream-and-handoff | changed | 逐项判据及历史原件按嵌套类型核对 | applied |
+| 2026-12-24 | CR-20261224-736 | downstream-and-handoff | fixed | 绑定历史所属阶段与原生断言者 | applied |
 
 ## Detailed Records
 
@@ -127,3 +128,13 @@
 - Impact: ui-test 的探索交接
 - Validation: pytest test_comparison_types.py test_evidence_query.py test_case_intake.py test_case_validate.py test_case_session.py
 - Detail record: [CR-20261222-914](../entries/2026/2026-12/CR-20261222-914-integration.md)
+
+### CR-20261224-736 - 绑定历史所属阶段与原生断言者
+
+- Section changed: downstream-and-handoff
+- Before: 自洽的错路断言可能沿用通过。
+- After: 用已登记阶段、原始观察路线和本步断言者核验逐项执行者、工具及原件。旧记录仍可按原范围查阅。
+- Why: #117 v1.3，#170 双轴复核。
+- Impact: 保留原判，并按同一来源复核交付。
+- Validation: adapter-green.log
+- Detail record: [CR-20261224-736](../entries/2026/2026-12/CR-20261224-736-review-repair.md)
