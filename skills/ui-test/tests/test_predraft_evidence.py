@@ -160,7 +160,7 @@ def test_approval_with_coerced_result_id_and_replay_after_success_do_not_dispatc
     calls = []
     def receive(job):
         calls.append(job)
-        return original(tmp_path, "checked", step="X", arrival=True)
+        return original(tmp_path, "checked", step="X", arrival=True, stage_type="explore-chrome")
     request["items"][1]["result_ids"] = [True]
     assert not collect_facts(request, executor=receive, approval=grant)["probe_results"]
     assert not calls
@@ -191,7 +191,114 @@ def test_zero_after_dispatch_is_unknown_and_blocked_claim_leaves_independent_ite
     calls = []
     def send(job):
         calls.append(job["step_id"])
-        return original(tmp_path, "distinct", step="Y")
+        return original(tmp_path, "distinct", step="Y", stage_type="explore-chrome")
     after = collect_facts(request, executor=send, approval=receipt)
     assert calls == ["Y"]
     assert [i["status"] for i in after["items"]] == ["evidenced", "waiting"]
+
+
+@pytest.mark.parametrize("replacement", ["run", "attempt", "route", "labels", "object"])
+def test_probe_ownership_follows_the_original_object_across_new_approvals(tmp_path, replacement):
+    request = missing(batch(original(tmp_path, "r1")))
+    request.update(task="draft-1")
+    request["facts"][1]["object_id"] = "42"
+    calls = []
+
+    def lost(job):
+        calls.append(job["direct_source"]["run_id"])
+        raise OSError("lost receipt")
+
+    grant = approve(tmp_path, collect_facts(request))
+    assert collect_facts(request, executor=lost, approval=grant)["actions_taken"] is None
+    if replacement == "route":
+        request.update(strategy="explore", model_scope="offline")
+    elif replacement == "attempt":
+        # A reissued attempt of the same run, retaining the original attempt files.
+        stage = tmp_path / "运行" / "r1"
+        preserved = tmp_path / "original-attempt"
+        stage.rename(preserved)
+        request["sources"] = [original(tmp_path, "r1", attempt_id="2")]
+    else:
+        target = "43" if replacement == "object" else "42"
+        request["sources"] = [original(tmp_path, "r2", obj=target)]
+        request["facts"][1]["object_id"] = target
+        if replacement in ("labels", "object"):
+            request.update(task="draft-2", version="new-review")
+    old = collect_facts(request, executor=lost, approval=grant)
+    assert old["stops"][0]["code"] == "approval_required" and calls == ["r1"]
+    renewed = approve(tmp_path, collect_facts(request))
+    result = collect_facts(request, executor=lost, approval=renewed)
+    if replacement == "object":
+        assert calls == ["r1", "r2"] and result["actions_taken"] is None
+    else:
+        assert calls == ["r1"] and result["actions_taken"] == 0
+        assert result["stops"][0]["code"] == "dispatch_not_reserved"
+
+
+def test_preexisting_unresolved_journal_still_blocks_a_replacement_source(tmp_path):
+    # The first adapter candidate keyed its retained event by run and attempt.
+    from ui_test_core.task_journal import TaskJournal
+    import hashlib
+
+    encoded = ('{"attempt_id": "1", "case_id": "P0", "environment": "qa", "module": "sales", '
+               '"project": "shop", "run_id": "r1", "source_branch_id": "main", "step_id": "X"}')
+    name = hashlib.sha256(encoded.encode()).hexdigest()
+    grant = dict(task=name, project="shop", environment="qa", target="X", role="p1-probe",
+                 policy="pre-draft-read", plan="previous", task_plan=name, allowed=[name],
+                 run="r1", attempt="1", strategy="explore-chrome")
+    journal = TaskJournal(tmp_path/"p1-probe.sqlite3", grant)
+    first = journal.begin(name)
+    journal.dispatch(first)
+    journal.record(first, "unknown", {"count": None})
+    before = journal.events()
+    request = missing(batch(original(tmp_path, "r2")))
+    permission = approve(tmp_path, collect_facts(request))
+    calls = []
+    result = collect_facts(request, approval=permission, executor=calls.append)
+    assert not calls and result["stops"][0]["code"] == "dispatch_not_reserved"
+    assert journal.events() == before
+
+
+@pytest.mark.parametrize("level,branch,accepted", [
+    ("P0", "main", True), ("P2", "main", False), ("P0", "stock", False),
+])
+def test_frozen_receipt_preserves_real_level_and_authoring_branch(tmp_path, level, branch, accepted):
+    request = batch(original(tmp_path, "prior", case="C1", step="origin"))
+    request.update(strategy="explore", model_scope="offline sample")
+    request["facts"][0].update(case_id="C1", criterion=False, result_id="available")
+    grant = approve(tmp_path, collect_facts(request))
+    sample_request = bound(tmp_path / "fresh", level=level)
+    stage = Path(sample_request["sources"][0]["path"])
+    source = stage / "observations.json"
+    doc = json.loads(source.read_bytes())
+    refs = json.loads((stage / "step-evidence.json").read_bytes())
+    for planned in doc["cases"][0]["planned_steps"]:
+        planned["case_binding"]["branch_id"] = branch
+    index = _index(source, doc, refs)
+    observed = query_history([index], {})["hits"][0]
+    assert observed["actual"] is False and observed["level"] == level and not observed["gaps"]
+    result = collect_facts(request, approval=grant, executor=lambda _: index)
+    assert result["actions_taken"] == 1
+    assert bool(result["probe_results"]) is accepted
+    assert all(item["status"] == ("evidenced" if accepted else "waiting") for item in result["items"])
+
+
+def test_relabeling_legacy_context_without_an_original_id_cannot_reset_a_claim(tmp_path):
+    stage = publish(tmp_path, "r1", case="P0")
+    source = stage / "observations.json"
+    rows = json.loads(source.read_bytes())
+    step = rows["cases"][0]["steps"][0]
+    del step["object_id"]
+    step["action_count"] = 1
+    write(source, rows)
+    proof = stage / "step-evidence.json"
+    write(proof, dict(json.loads(proof.read_bytes()), source_sha256=digest(source)))
+    calls = []
+    for label in ("42", "43"):
+        index = index_stage(dict(path=stage, level="P0", context_ref="legacy", object_id=label))
+        request = missing(batch(index))
+        request["facts"][1]["object_id"] = label
+        grant = approve(tmp_path, collect_facts(request))
+        result = collect_facts(request, executor=calls.append, approval=grant)
+    assert len(calls) == 1 and result["actions_taken"] == 0
+    assert result["stops"][0]["code"] == "dispatch_not_reserved"
