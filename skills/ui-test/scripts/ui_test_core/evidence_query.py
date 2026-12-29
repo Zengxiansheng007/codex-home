@@ -122,12 +122,55 @@ def _documents(directory, gaps):
     return files, docs
 
 
-def _screens(directory, entry, gaps):
+def _missing_reason(ref, image, identity):
+    """The publisher's see-original marker refers to this exact observation slot."""
+    if (ref != {"missing_reason": "see-original"} or not isinstance(image, dict)
+            or any(k in image for k in ("path", "sha256", "data_uri"))
+            or any(image.get(k) != v for k, v in identity.items())):
+        return None
+    reason = image.get("missing_reason")
+    if not isinstance(reason, str) or reason.strip() in ("", "see-original", "not-produced", "file-missing"):
+        return None
+    if "onsite" in image:
+        event = image["onsite"]
+        if (not isinstance(event, dict) or event.get("decision") not in ("missing", "pause")
+                or event.get("reason") != reason):
+            return None
+    return reason
+
+
+def _screens(directory, entry, step, identity, stage, gaps):
+    refs = entry.get("screenshots", [])
+    images = step.get("images", [])
+    original = directory / "observations.json"
+    if not isinstance(refs, list) or not isinstance(images, list):
+        gaps.append(_gap("image_mismatch", original))
+        return []
+    if images and len(images) != len(refs):
+        gaps.append(_gap("image_mismatch", original))
     shots = []
-    for ref in entry.get("screenshots", []):
-        shot, _ = _read(directory, ref["path"], gaps, ref.get("sha256", ""), "missing_screenshot")
+    owner = dict(identity, stage=stage)
+    owner.update({k: step[k] for k in ("object_id", "object_ref") if k in step})
+    for index, ref in enumerate(refs):
+        image = images[index] if index < len(images) else {}
+        if not isinstance(image, dict) or any(not same_value(image.get(k, v), v) for k, v in owner.items()):
+            gaps.append(_gap("image_mismatch", original))
+            image = {}
+        if not isinstance(ref, dict) or not isinstance(ref.get("path"), str) or not ref["path"]:
+            reason = _missing_reason(ref, image, identity)
+            if reason:
+                gaps.append(_gap("missing_screenshot", original, missing_reason=reason,
+                                 pointer=f'{entry["pointer"]}/images/{index}'))
+            else:
+                gaps.append(_gap("image_mismatch", original))
+            continue
+        if ("missing_reason" in ref or images and (
+                not isinstance(image.get("path"), str) or Path(image["path"]).name != Path(ref["path"]).name
+                or image.get("sha256") != ref.get("sha256") or "missing_reason" in image)):
+            gaps.append(_gap("image_mismatch", original))
+        shot, _ = _read(directory, ref["path"], gaps, ref.get("sha256") or "", "missing_screenshot")
         shots.append(shot)
-    if not shots:
+    if not refs:
         gaps.append(_gap("missing_screenshot", directory / "step-evidence.json"))
     return shots
 
@@ -209,18 +252,13 @@ def _correlate(directory, docs, key, run, case, attempt):
     return issues
 
 
-def _step_identity(directory, entry, step, key, run, issues):
+def _step_screens(directory, entry, step, key, run, stage, issues):
     identity = dict(case_id=key[0], branch_id=key[1], attempt_ref=key[2], run_id=run,
                     step_id=step["step_id"])
     if (any(entry.get(k) != v for k, v in identity.items()) or
             entry.get("status") != step.get("status")):
         issues.append(_gap("identity_mismatch", directory / "step-evidence.json"))
-    images = step.get("images", [])
-    if images:
-        expected = {(Path(ref["path"]).name, ref.get("sha256")) for ref in entry.get("screenshots", [])}
-        recorded = {(Path(ref["path"]).name, ref.get("sha256")) for ref in images}
-        if expected != recorded or any(ref.get(k, v) != v for ref in images for k, v in identity.items()):
-            issues.append(_gap("image_mismatch", directory / "observations.json"))
+    return _screens(directory, entry, step, identity, stage, issues)
 
 
 def _stage(directory, problems, context, indexed=None):
@@ -288,15 +326,17 @@ def _stage(directory, problems, context, indexed=None):
             gaps = list(case_gaps)
             shots = []
             if executed:
-                _step_identity(directory, by_pointer.get(pointer, {}), step, key, run, gaps)
-                shots = _screens(directory, by_pointer.get(pointer, {}), gaps)
+                shots = _step_screens(directory, by_pointer.get(pointer, {}), step, key, run,
+                                      observed.get("stage"), gaps)
             if not version:
                 gaps.append(_gap("unknown_version", directory / "stage.json"))
             identity = {"run_id": run, "attempt_id": key[2], "case_id": key[0],
                         "branch_id": key[1], "step_id": step["step_id"]}
             located = [{**identity, **g} for g in gaps]
             problems.extend(located)
-            refs = {image["object_ref"] for image in step.get("images", []) if image.get("object_ref")}
+            images = step.get("images")
+            refs = {image["object_ref"] for image in (images if isinstance(images, list) else [])
+                    if isinstance(image, dict) and isinstance(image.get("object_ref"), str) and image["object_ref"]}
             yield {**identity, **bound, "execution_version": execution_version, "object_id": step.get("object_id", context.get("object_id")),
                    "object_ref": step.get("object_ref") or (next(iter(refs)) if len(refs) == 1 else None),
                    "case_version": context.get("case_version"), "case_plan_sha256": context.get("case_plan_sha256"),
@@ -490,7 +530,14 @@ def _reading(item, binding, readings, multiple, gaps, check):
                         result_evidence=reading.get("evidence"))
             if status in ("passed", "mismatch"):
                 _result_reference(item, reading, gaps)
-            if not gaps and not item["gaps"]:
+            # Only a separately checked case fact can survive a declared capture gap.
+            # A deleted file, a visual assertion or any other gap still blocks it.
+            proof = reading.get("assertion", {})
+            independent = (item.get("case_plan_sha256") and isinstance(proof, dict)
+                           and proof.get("tool") in (None, "take_snapshot", "aiAssert")
+                           and all(g["code"] == "missing_screenshot" and g.get("missing_reason")
+                                   for g in item["gaps"]))
+            if not gaps and (not item["gaps"] or independent):
                 item.update(result_status=status, actual=reading.get("actual"))
             return
     gaps.append(_gap(code, item["artifacts"]["observations.json"]["path"],

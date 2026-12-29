@@ -2,6 +2,8 @@
 
 ## Latest Changes
 
+- [CR-20261229-345 · 辅助图缺失时保留同版用例的独立读值](entries/2026/2026-12/CR-20261229-345-adapter-evidence.md)
+
 - [CR-20261224-736 · 绑定历史所属阶段与原生断言者](entries/2026/2026-12/CR-20261224-736-review-repair.md)
 
 - [CR-20261222-118 在运行目录创建前核对逐项绑定](entries/2026/2026-12/CR-20261222-118-case-preflight.md) · applied

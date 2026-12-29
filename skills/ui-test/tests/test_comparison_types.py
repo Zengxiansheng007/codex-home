@@ -38,7 +38,8 @@ def test_claim_coverage_preserves_nested_types():
 
 
 @pytest.mark.parametrize("field", ["value", "object_id", "assertion", "expected", "wait", "source"])
-def test_history_does_not_upgrade_an_inconsistent_fact(tmp_path, field):
+@pytest.mark.parametrize("missing_capture", [False, True])
+def test_history_does_not_upgrade_an_inconsistent_fact(tmp_path, field, missing_capture):
     nested = {"id": [0]}
     different = {"id": [False]}
     proof = dict(tool="take_snapshot", execution_ref="r", passed=True, details=nested)
@@ -56,8 +57,12 @@ def test_history_does_not_upgrade_an_inconsistent_fact(tmp_path, field):
         row["evidence"] = dict(file="raw.json", sha256=hashlib.sha256(raw).hexdigest(), pointer="/0/value")
         path = tmp_path / "运行" / "run" / "observations.json"
         item = dict(keys, status="passed", result_id="field", version="1.3", object_id=nested,
+                    stage_type="explore-chrome", observation_stage="explore-chrome", verification_actor="codex",
                     source_branch_id="run", branch_id="author", pointer="/steps/0", gaps=[],
                     artifacts={"observations.json": {"path": str(path)}})
+        if missing_capture:
+            item["gaps"].append(dict(code="missing_screenshot", missing_reason="capture unavailable",
+                                     path=str(path), pointer="/steps/0/images/0"))
         gaps = []
         _reading(item, binding, [row], False, gaps, check)
         return item["result_status"], gaps

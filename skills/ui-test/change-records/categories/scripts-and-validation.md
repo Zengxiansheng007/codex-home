@@ -152,3 +152,13 @@
 - Impact: 保留原判，并按同一来源复核交付。
 - Validation: adapter-green.log
 - Detail record: [CR-20261224-736](../entries/2026/2026-12/CR-20261224-736-review-repair.md)
+
+### CR-20261229-345 - 辅助图缺失时保留同版用例的独立读值
+
+- Section changed: scripts-and-validation
+- Before: 有据缺图使整个阶段无法回查。
+- After: 明示缺图并核验独立读值，必要截图和原件失效仍阻止取信。
+- Why: UI-TEST #199 Q6，v1.4 N14、N15。
+- Impact: 同版用例索引及历史。
+- Validation: final.log、affected.log
+- Detail record: [CR-20261229-345](../entries/2026/2026-12/CR-20261229-345-adapter-evidence.md)
