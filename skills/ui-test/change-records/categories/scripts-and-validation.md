@@ -183,3 +183,13 @@
 - Impact: 写稿前补探和回执重开。
 - Validation: green1.log、green2.log、green3.log、frozenlevel.log、green4.log
 - Detail record: [CR-20261229-348](../entries/2026/2026-12/CR-20261229-348-probe-receipts.md)
+
+### CR-20261229-349 - 补探回执跨审批批次只认领一次
+
+- Section changed: scripts-and-validation
+- Before: 失败回执的运行号只在同批内防重，换审批后可能重复计次或满足另一项。
+- After: 在项目账本原子认领，重开保留跨批拒认，独立新运行和正常历史仍可用。
+- Why: UI-TEST #200，T60 AC4。
+- Impact: 写稿前补探和回执重开。
+- Validation: red.log、green.log、compat.log
+- Detail record: [CR-20261229-349](../entries/2026/2026-12/CR-20261229-349-probe-claims.md)

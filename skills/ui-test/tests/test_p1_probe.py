@@ -186,3 +186,72 @@ def test_first_failed_claim_consumes_the_run_for_this_batch(tmp_path, duplicate)
     assert result["actions_taken"] == (None if duplicate else 2)
     assert list(result["probe_results"]) == ([] if duplicate else ["other"])
     assert [i["status"] for i in result["items"]] == ["waiting" if duplicate else "evidenced", "waiting"]
+
+
+@pytest.mark.parametrize("duplicate", [True, False])
+@pytest.mark.parametrize("reopen", [False, True])
+def test_receipt_belongs_to_first_claim_across_approved_batches(tmp_path, duplicate, reopen):
+    request = missing(batch(original(tmp_path, "r1")))
+    request["facts"][1].pop("arrival")
+    request.update(task="same")
+    first = original(tmp_path, "R", "Y", stage_type="explore-chrome")
+    second = first if duplicate else original(tmp_path, "S", "Y", stage_type="explore-chrome")
+    calls = []
+
+    def take(job):
+        calls.append(job["step_id"])
+        return first if job["step_id"] == "X" else second
+
+    grant = approve(tmp_path, collect_facts(request))
+    wrong = collect_facts(request, approval=grant, executor=take)
+    assert wrong["actions_taken"] == 1 and not wrong["probe_results"]
+    assert wrong["stops"][0]["observed"][0]["run_id"] == "R"
+    assert review_captures(request, wrong["captures"], grant) == wrong
+
+    request["facts"][1]["step_id"] = "Y"
+    grant = approve(tmp_path, collect_facts(request))
+    result = collect_facts(request, approval=grant, executor=take)
+    if reopen:
+        result = review_captures(request, result["captures"], grant)
+    assert calls == ["X", "Y"]
+    assert result["actions_taken"] == (None if duplicate else 1)
+    assert list(result["probe_results"]) == ([] if duplicate else ["extra"])
+    assert [i["status"] for i in result["items"]] == ["evidenced", "waiting" if duplicate else "evidenced"]
+    journal = tmp_path / "p1-probe.sqlite3"
+    before = journal.read_bytes()
+    if duplicate:
+        # Even handing in the bare index cannot make it a new capture while its owner is known.
+        replay = review_captures(request, {"extra": first}, grant)
+        assert not replay["probe_results"] and replay["actions_taken"] is None
+        assert replay["stops"][0]["observed"][0]["run_id"] == "R"
+    assert journal.read_bytes() == before
+    journal.rename(tmp_path / "retained.sqlite3")
+    assert review_captures(request, result["captures"], grant) == result
+    assert not journal.exists()
+    prior = batch(first)
+    prior["facts"][0]["step_id"] = "Y"
+    history = collect_facts(prior)
+    assert history["prior"]["shared"]["run_id"] == "R" and history["actions_taken"] == 0
+
+
+def test_returned_run_in_previous_operation_events_is_already_owned(tmp_path):
+    from ui_test_core.task_journal import TaskJournal
+
+    # Pre-fix receipts retained a run only on the terminal operation event.
+    grant = dict(task="previous", project="shop", environment="qa", target="X", role="p1-probe",
+                 policy="pre-draft-read", plan="old", allowed=["op"],
+                 run="r1", attempt="1", strategy="explore-chrome")
+    journal = TaskJournal(tmp_path / "p1-probe.sqlite3", grant)
+    reservation = journal.begin("op")
+    journal.dispatch(reservation)
+    receipt = dict(approval_sha256="old", count=1)
+    journal.record(reservation, "triggered", receipt)
+    journal.record(reservation, "failed", dict(receipt, run_id="R"))
+    request = missing(batch(original(tmp_path, "r1")))
+    request["facts"][1].pop("arrival")
+    request["facts"][1]["step_id"] = "Y"
+    approval = approve(tmp_path, collect_facts(request))
+    stage = original(tmp_path, "R", "Y", stage_type="explore-chrome")
+    result = collect_facts(request, approval=approval, executor=lambda _: stage)
+    assert result["actions_taken"] is None and not result["probe_results"]
+    assert review_captures(request, result["captures"], approval) == result

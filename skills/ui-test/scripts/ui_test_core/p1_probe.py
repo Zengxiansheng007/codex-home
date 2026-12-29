@@ -25,15 +25,20 @@ def _digest(identity):
     return hashlib.sha256(packed(identity).encode()).hexdigest()
 
 
-def _reserve(job, approval, object_id):
-    """Keep the pre-draft dispatch in the source project's existing operation journal format."""
-    source = job["direct_source"]
-    project = Path(source["directory"])
+def _journal_path(job):
+    project = Path(job["direct_source"]["directory"])
     if project.parent.name != "运行" or not project.is_dir():
         raise ValueError("No project for a durable dispatch")
     journal_path = project.parent.parent / "p1-probe.sqlite3"
     if journal_path.resolve().parent != project.parent.parent:
         raise ValueError("Invalid journal path")
+    return journal_path
+
+
+def _reserve(job, approval, object_id):
+    """Keep the pre-draft dispatch in the source project's existing operation journal format."""
+    source = job["direct_source"]
+    journal_path = _journal_path(job)
     identity = {k: job[k] for k in ("project", "environment", "module", "case_id", "step_id")}
     identity["source_branch_id"] = source["source_branch_id"]
     task = _digest(identity)
@@ -105,6 +110,10 @@ def _probe(stages, plan, executor, approval, saved, objects):
         try:
             delivery = saved[key] if saved is not None else executor(deepcopy(job))
             captures[key] = delivery
+            repeated = (saved is not None and isinstance(delivery, dict)
+                        and delivery.get("kind") == "ui-test.repeated-probe.v1")
+            if repeated:
+                delivery = delivery["stage"]
             if not isinstance(delivery, dict) or delivery.get("kind") != "ui-test.stage-index.v1":
                 raise ValueError("Missing sealed stage")
             history = query_history([delivery], {})
@@ -113,11 +122,23 @@ def _probe(stages, plan, executor, approval, saved, objects):
             fresh = len(runs) == 1 and runs.isdisjoint(seen_runs)
             # A returned run belongs to this dispatch even if its facts fail verification.
             seen_runs.update(runs)
+            if fresh and not repeated:
+                run_id, = runs
+                owner = dict(approval_sha256=approval["sha256"], fact_id=key, stage_sha256=_digest(delivery))
+                if saved is None:
+                    previous = journal.claim_receipt(reservation, run_id, owner)
+                    if previous is not None:
+                        # Keep the original rejection even in an offline copy without a journal.
+                        captures[key] = dict(kind="ui-test.repeated-probe.v1", stage=delivery, owner=previous)
+                        repeated = True
+                else:
+                    previous = TaskJournal.receipt_owner(_journal_path(job), run_id)
+                    repeated = previous is not None and not _matches(owner, previous, owner)
             attempts = {(r["run_id"], r["attempt_id"], r["source_branch_id"]) for r in rows}
-            if fresh and len(attempts) == 1:
+            if fresh and not repeated and len(attempts) == 1:
                 count = history["observed_actions"] or None
                 verified = _verified_receipt(job, rows, count)
-        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
             count = None
         if saved is None:
             receipt = dict(approval_sha256=approval["sha256"], count=count)

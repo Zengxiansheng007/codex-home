@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from test_p1_probe import approve, batch, collect_facts, missing, original
+from test_p1_probe import approve, batch, collect_facts, missing, original, review_captures
 from test_evidence_query import digest, write, publish
 from test_stage_delivery import _index, _missing_capture, sample
 from ui_test_core.case_intake import fingerprint
@@ -281,6 +281,26 @@ def test_frozen_receipt_preserves_real_level_and_authoring_branch(tmp_path, leve
     assert result["actions_taken"] == 1
     assert bool(result["probe_results"]) is accepted
     assert all(item["status"] == ("evidenced" if accepted else "waiting") for item in result["items"])
+
+
+def test_frozen_receipt_cannot_satisfy_a_second_approved_step(tmp_path):
+    request = batch(original(tmp_path, "prior", case="C1", step="origin"))
+    request.update(strategy="explore", model_scope="offline sample")
+    fact = request["facts"][0]
+    fact.update(case_id="C1", criterion=False, result_id="available", step_id="X")
+    stage = bound(tmp_path / "fresh")["sources"][0]
+    source = Path(stage["path"]) / "observations.json"
+    doc = json.loads(source.read_bytes())
+    for planned in doc["cases"][0]["planned_steps"]:
+        planned["case_binding"]["branch_id"] = "main"
+    index = _index(source, doc, json.loads((source.parent / "step-evidence.json").read_bytes()))
+    for step, count in (("X", 1), ("A", None)):
+        fact["step_id"] = step
+        grant = approve(tmp_path, collect_facts(request))
+        result = collect_facts(request, approval=grant, executor=lambda _: index)
+        assert not result["probe_results"] and result["actions_taken"] == count
+        assert result["stops"][0]["observed"][0]["actual"] is False
+        assert review_captures(request, result["captures"], grant) == result
 
 
 def test_relabeling_legacy_context_without_an_original_id_cannot_reset_a_claim(tmp_path):
