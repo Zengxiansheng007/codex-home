@@ -172,3 +172,14 @@
 - Impact: P1 写稿前查询与回流。
 - Validation: green3.log、green4.log、affected.log
 - Detail record: [CR-20261229-346](../entries/2026/2026-12/CR-20261229-346-predraft.md)
+
+
+### CR-20261229-348 - 核实补探回执归属并保留跨尝试占用
+
+- Section changed: scripts-and-validation
+- Before: 错路线、错等级、错分支的新回执可能被接受。更换尝试或重交同一失败运行可能重新认领。
+- After: 新回执核对原分支和获准执行者，按业务对象保留防重记录。首次返回即占用运行号。
+- Why: UI-TEST #200，T60 复审。
+- Impact: 写稿前补探和回执重开。
+- Validation: green1.log、green2.log、green3.log、frozenlevel.log、green4.log
+- Detail record: [CR-20261229-348](../entries/2026/2026-12/CR-20261229-348-probe-receipts.md)

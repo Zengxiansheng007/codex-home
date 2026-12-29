@@ -68,12 +68,20 @@ class TaskJournal:
         if self.auth["strategy"] == "explore" and not self.auth.get("model_scope"):
             raise ValueError("Missing current model scope")
 
-    def begin(self, op, *, after=(), returned=None):
+    def begin(self, op, *, after=(), returned=None, conflicts=None):
         self._check(op)
         with self._transaction() as db:
             current = self._last(db,"operation",op)
             if current and current["state"] != "not-triggered":
                 raise ValueError("Already attempted or unknown: " + op)
+            if conflicts is not None:
+                # Check prior identities in the same transaction as the new reservation.
+                rows = db.execute("SELECT task,name,attempt,payload FROM events WHERE seq IN "
+                                  "(SELECT MAX(seq) FROM events WHERE kind='operation' GROUP BY task,name)")
+                for task, name, attempt, payload in rows:
+                    if (json.loads(payload)["state"] != "not-triggered"
+                            and conflicts(task, name, json.loads(attempt))):
+                        raise ValueError("Previous operation still owns this effect")
             for dep in set(after) | set(self.auth.get("dependencies",{}).get(op,())):
                 if (self._last(db,"operation",dep) or {}).get("state") != "verified":
                     raise ValueError("Unconfirmed dependency: " + dep)
