@@ -28,7 +28,7 @@ def _matches(row, filters):
             time, limit = _timestamp(row["time"]), _timestamp(value)
             if (name == "since" and time < limit) or (name == "until" and time > limit):
                 return False
-        elif row.get(name) != value:
+        elif not same_value(row.get(name), value):
             return False
     return True
 
@@ -263,6 +263,7 @@ def _step_screens(directory, entry, step, key, run, stage, issues):
 
 def _stage(directory, problems, context, indexed=None):
     stage_gaps = []
+    levels = {}
     files, docs = _documents(directory, stage_gaps)
     approved = None
     observed = docs["observations.json"]
@@ -270,7 +271,7 @@ def _stage(directory, problems, context, indexed=None):
         from .case_delivery import project_bindings
         from .case_intake import fingerprint
         try:
-            meta, approved = project_bindings(directory / "observations.json", observed)
+            meta, approved = project_bindings(directory / "observations.json", observed, levels=levels)
             if any(context.get(k) != v for k, v in meta.items() if k != "path"):
                 raise ValueError("invalid plan context")
             if indexed is not None and fingerprint(indexed) != fingerprint(approved):
@@ -317,6 +318,7 @@ def _stage(directory, problems, context, indexed=None):
         version = bound.get("version") or execution_version
         completed = {step["step_id"] for step in case["steps"]}
         planned = {step["step_id"]: step for step in case.get("planned_steps", [])}
+        requirements = {s["step_id"]: s for s in (case.get("original_requirements") or {}).get("steps", [])}
         work = [("steps", j, step) for j, step in enumerate(case["steps"])]
         work.extend(("planned_steps", j, step) for j, step in enumerate(case.get("planned_steps", []))
                     if step["step_id"] not in completed)
@@ -335,6 +337,13 @@ def _stage(directory, problems, context, indexed=None):
             located = [{**identity, **g} for g in gaps]
             problems.extend(located)
             images = step.get("images")
+            sid = step["step_id"]
+            requires_page = any(part.get("evidence_required") == "original-page"
+                                for part in (step, planned.get(sid, {}), requirements.get(sid, {})))
+            full_page = any(isinstance(image, dict) and image.get("full_page") is True
+                            and image.get("path") and not image.get("missing_reason")
+                            for image in (images if isinstance(images, list) else []))
+            level = levels.get(key[0], step.get("level", case.get("level", stage.get("level", context.get("level")))))
             refs = {image["object_ref"] for image in (images if isinstance(images, list) else [])
                     if isinstance(image, dict) and isinstance(image.get("object_ref"), str) and image["object_ref"]}
             yield {**identity, **bound, "execution_version": execution_version, "object_id": step.get("object_id", context.get("object_id")),
@@ -348,6 +357,11 @@ def _stage(directory, problems, context, indexed=None):
                                if approved is not None else {}),
                    "_readings": step.get("results", []) if "results" in step else None,
                    "stage_status": stage.get("status"), "attempt_status": case.get("status"),
+                   "step_reason": step.get("reason") or case.get("reason"),
+                   "level": level, "page": step.get("page") or case.get("page")
+                   or (case.get("browser_binding") or {}).get("url") or stage.get("page") or context.get("page"),
+                   "result_count": len(step.get("results") or []),
+                   "essential_image_missing": requires_page and not (full_page and shots and all(s["verified"] for s in shots)),
                    "source_branch_id": key[1], "result_id": None, "clause_ref": None,
                    "status": step.get("status") if executed else "not-executed", "pointer": pointer,
                    "action": step.get("action"), "action_count": step.get("action_count") if executed else 0,
@@ -357,7 +371,7 @@ def _stage(directory, problems, context, indexed=None):
                    "reason": step.get("reason") or case.get("reason"),
                    "stopped_before": case.get("stopped_before"),
                    "screenshots": shots, "artifacts": files, "gaps": stage_gaps + located,
-                   **{k: step.get(k, stage.get(k, context.get(k))) for k in ("project", "environment", "module", "page", "level")}}
+                   **{k: step.get(k, stage.get(k, context.get(k))) for k in ("project", "environment", "module")}}
 
 
 def _traverse(rows, scope, links, gaps):
@@ -636,6 +650,22 @@ def _stages(hits):
     return list(stages.values())
 
 
+def _observed_actions(hits):
+    """Each observed step owns its count, even when it has several result rows."""
+    totals = {}
+    for row in hits:
+        if row["status"] == "not-executed":
+            continue
+        ref = row.get("action_ref")
+        action = (ref["path"], ref["key"]) if ref and "key" in ref and "path" in ref else row["pointer"]
+        key = (row["run_id"], row["case_id"], row["source_branch_id"], row["attempt_id"], action)
+        count = row["action_count"]
+        if (type(count) is not int or count < 0 or totals.setdefault(key, count) != count
+                or not row["artifacts"]["observations.json"]["verified"]):
+            return None
+    return sum(totals.values())
+
+
 def query_history(sources, scope, *, links=(), bindings=()):
     """Return the exact scope searched and the source of each local observation."""
     if set(scope) - _FIELDS:
@@ -671,7 +701,8 @@ def query_history(sources, scope, *, links=(), bindings=()):
     if not hits:
         gaps.append({"code": "no_match"})
     return {"schema_version": 1, "scope": dict(scope), "sources": paths,
-            "hits": hits, "stages": _stages(hits), "actions_taken": 0, "links": used, "gaps": gaps}
+            "hits": hits, "stages": _stages(hits), "actions_taken": 0, "links": used, "gaps": gaps,
+            "observed_actions": _observed_actions(hits) if hits else None}
 
 
 def index_stage(source, *, bindings=()):
@@ -686,6 +717,7 @@ def index_stage(source, *, bindings=()):
     result = query_history([{"path": original, **context}], {}, bindings=mappings)
     keys = ("case_version", "case_plan_sha256", "context_ref", "run_id", "attempt_id", "case_id", "source_branch_id", "step_id", "version",
             "branch_id", "result_id", "clause_ref", "pointer", "status", "reason", "stopped_before",
+            "level", "page", "step_reason", "essential_image_missing", "attempt_status",
             "result_pointer", "result_source", "result_evidence", "observation",
             "action", "action_count", "action_ref", "result_status", "object_ref", "object_id", "expected", "actual", "screenshots")
     files = result["stages"][0]["artifacts"] if result["stages"] else {}

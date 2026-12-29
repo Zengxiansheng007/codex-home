@@ -30,12 +30,12 @@ def _write(path, data):
     os.replace(output.name, path)
 
 
-def project_bindings(source, batch):
+def project_bindings(source, batch, *, levels=None):
     source = Path(source).resolve(strict=True)
     stage = source.parent
     if source.name != "observations.json" or stage.parent.name != "运行":
         raise ValueError("E_CASE_STAGE_PATH")
-    return _bindings(stage.parent.parent, batch, stage)
+    return _bindings(stage.parent.parent, batch, stage, levels=levels)
 
 
 def validate_projection(project, batch):
@@ -105,7 +105,7 @@ def _preflight(plan, batch):
                 raise ValueError("E_CASE_BRANCH")
 
 
-def _bindings(root, batch, stage):
+def _bindings(root, batch, stage, *, levels=None):
     route = {"midscene": "explore", "explore-chrome": "explore-chrome"}[batch["stage"]]
     bindings = []
     meta = {"path": str(stage)} if stage else {}
@@ -121,6 +121,13 @@ def _bindings(root, batch, stage):
                 plan, path = _snapshot(root, link, identity[1], route, preflight=stage is None)
                 if stage is None:
                     _preflight(plan, batch)
+                if levels is not None:
+                    originals = _originals(plan) if "originals" in plan else {}
+                    for entry in plan["cases"]:
+                        cid, level = entry["id"], entry.get("level")
+                        if originals and originals[cid].get("level", level) != level:
+                            raise ValueError("E_CASE_SOURCE_LEVEL")
+                        levels[cid] = level
                 meta.update(project=plan["project"], environment=plan["environment"],
                             module=plan["module"], context_ref=str(path),
                             case_version=plan["version"], case_plan_sha256=identity[1])

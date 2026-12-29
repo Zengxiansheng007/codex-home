@@ -148,3 +148,13 @@
 - Impact: 同版用例索引及历史。
 - Validation: final.log、affected.log
 - Detail record: [CR-20261229-345](../entries/2026/2026-12/CR-20261229-345-adapter-evidence.md)
+
+### CR-20261229-346 - 写稿前按原件区分普通引用、差异和受限项
+
+- Section changed: downstream-and-handoff
+- Before: 按整步状态过滤后可能将错项当成缺项，按结果行计算动作。
+- After: 复核冻结等级、版本、动作、原图与结果，保留受限事实并按原动作计数。
+- Why: UI-TEST #200，T60。
+- Impact: P1 写稿前查询与回流。
+- Validation: green3.log、green4.log、affected.log
+- Detail record: [CR-20261229-346](../entries/2026/2026-12/CR-20261229-346-predraft.md)

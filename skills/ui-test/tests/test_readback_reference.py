@@ -27,7 +27,7 @@ def test_query_rechecks_false_after_publication(tmp_path, mutation, error):
                     source_branch_id="b1", result_id="other", version="v1", status="passed",
                     artifacts={"observations.json": {"path": str(source)}}, pointer="/step", gaps=[])
         gaps = []
-        _reading(item, {"result_id": "other", "expected": False}, [reading], True, gaps)
+        _reading(item, {"result_id": "other", "expected": False}, [reading], True, gaps, check=None)
         return item, gaps
 
     found, gaps = query()
@@ -50,12 +50,14 @@ def test_query_rechecks_false_after_publication(tmp_path, mutation, error):
 def test_bound_reading_rejects_same_value_from_another_result(tmp_path):
     source = tmp_path / "运行" / "r1" / "observations.json"
     file = tmp_path / "case-facts-1.json"
-    file.write_text(json.dumps([dict(id="neighbor", value=False)]))
+    file.write_text(json.dumps([dict(id="neighbor", value=False, run_id="r1", case_id="c1",
+                                      step_id="s1", attempt_id="a1", case_plan_sha256="a"*64)]))
     item = dict(run_id="r1", case_id="c1", step_id="s1", attempt_id="a1", case_plan_sha256="a"*64,
                 source_branch_id="b1", result_id="other", version="v1", status="passed",
                 artifacts={"observations.json": {"path": str(source)}}, pointer="/step", gaps=[])
     ref = dict(file=file.name, pointer="/0/value", sha256=hashlib.sha256(file.read_bytes()).hexdigest())
     reading = dict(result_id="other", status="passed", expected=False, actual=False, evidence=ref)
     gaps = []
-    _reading(item, {"result_id": "other", "expected": False}, [reading], True, gaps)
+    _reading(item, {"result_id": "other", "expected": False}, [reading], True, gaps, check={"expected": False})
     assert gaps and item["result_status"] == "pending"
+    assert gaps[0]["code"] == "invalid_result_evidence"
