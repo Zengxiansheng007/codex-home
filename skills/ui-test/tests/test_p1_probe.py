@@ -12,17 +12,19 @@ from test_evidence_query import publish
 
 def original(root, run, step="A", *, case="P0", version="v2", status="passed", arrival=False):
     stage = publish(root, run, case=case, step=step, version=version, status=status)
+    source, evidence = stage / "observations.json", stage / "step-evidence.json"
+    rows, proof = json.loads(source.read_bytes()), json.loads(evidence.read_bytes())
+    first = rows["cases"][0]["steps"][0]
+    first["action_count"] = 1
     if arrival:
-        source, evidence = stage / "observations.json", stage / "step-evidence.json"
-        rows, proof = json.loads(source.read_bytes()), json.loads(evidence.read_bytes())
-        first = rows["cases"][0]["steps"][0]
         opening = dict(first, step_id="open", images=[dict(first["images"][0], step_id="open")])
         rows["cases"][0]["steps"].insert(0, opening)
-        source.write_text(json.dumps(rows))
-        proof["source_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
+    source.write_text(json.dumps(rows))
+    proof["source_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
+    if arrival:
         proof["steps"].insert(0, dict(proof["steps"][0], step_id="open"))
         proof["steps"][1]["pointer"] = "/cases/0/steps/1"
-        evidence.write_text(json.dumps(proof))
+    evidence.write_text(json.dumps(proof))
     return index_stage({"path": stage, "level": "P0", "context_ref": "approved P0 fixture"})
 
 

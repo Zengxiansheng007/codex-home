@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib
 import json
 
-from ui_test_core.p1_probe import collect_facts, read_receipt
+from ui_test_core.p1_probe import collect_facts, read_receipt, review_captures
 from point_recheck import recheck
 
 
@@ -28,7 +28,8 @@ def _return(request, evidence):
             ready.append(item["case_id"])
     return dict(version=request["version"], module=request["module"], branches=branches,
                 status="manual_start_required" if ready else "waiting",
-                ready=ready, waiting=waiting, items=evidence["items"], probe_plan=evidence["probe_plan"])
+                ready=ready, waiting=waiting, items=evidence["items"], probe_plan=evidence["probe_plan"],
+                restricted=evidence["restricted"], stops=evidence["stops"])
 
 
 def request_review(request, directory, *, executor=None, approval=None):
@@ -68,8 +69,7 @@ def start_p1(directory, manual_start):
     saved = read_receipt(dict(path=root / "evidence.json", sha256=answer["evidence_sha256"]))
     if saved.get("approval"):
         # Re-open the returned stage bytes. No live executor is available here.
-        checked = collect_facts(request, executor=lambda job: saved["captures"][job["id"]],
-                                approval=saved["approval"])
+        checked = review_captures(request, saved["captures"], saved["approval"])
         checked["approval"] = saved["approval"]
     else:
         checked = collect_facts(request)

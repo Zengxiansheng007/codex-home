@@ -52,3 +52,9 @@ branch_id（编写侧分支）、result_id、clause_ref（原条款定位）和 
 - 阶段内的旧报告仍按 report.html 读取。项目发布的报告用 stage.json 的 report_ref 定位，只接受项目 report 子目录下的相对 HTML 路径，核对 report_owner.sha256 和运行标识。索引继续使用逻辑键 report.html。错误引用不回退到同名文件。旧索引若缺摘要，从原件另建索引，保留旧记录。
 - Chrome 阶段未声明版本时，须核对 observations.json 的来源摘要、plan_sha256、阶段内 chrome-plan.json 原始字节，以及对应运行、用例、分支、尝试和有序步骤。核对成功后 execution_version 和缺省 version 使用 sha256 前缀的执行计划标识，仅代表执行版本。不能据此认定业务稿版本。缺失或冲突保留 unknown_version。不会读取工作目录的 plan.json 补缺。
 - 单步有多个独立结果且原件无 results 时，逐项保留 pending 和 result_not_recorded。
+
+## 同版原件与动作次数
+
+同版阶段按冻结计划逐用例读取 level，核对可追溯的原稿与计划摘要。阶段中记录的页面或对应尝试的 browser_binding.url 优先于外部目录说明。step_reason 和 attempt_status 保留原判背景，逐项结果另列 reason、result_status、actual。essential_image_missing 表示唯一必要整页证据仍有缺口。即使独立读数有依据，也不能据此判整步通过。
+
+observed_actions 汇总本次命中的原动作。用运行、尝试、用例、运行分支及实际动作指针或同一流水去重。多项断言共享一次动作，不同指针的相同读值各计一次。没有命中或无法核实次数时为 null。actions_taken 始终为 0，表示查询本身没有业务动作。

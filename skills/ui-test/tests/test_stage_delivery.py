@@ -58,6 +58,88 @@ def test_partial_delivery_and_lost_readback(tmp_path):
     assert "missing_result_evidence" in {g["code"] for g in result["gaps"]}
 
 
+def _missing_capture(root, *, mixed=False):
+    source = sample(root)
+    doc = json.loads(source.read_bytes())
+    step = doc["cases"][0]["steps"][0]
+    image = dict(step["images"][0], object_ref=step["object_ref"], missing_reason="capture unavailable")
+    del image["path"], image["sha256"]
+    step["images"] = (step["images"] if mixed else []) + [image]
+    refs = json.loads((source.parent / "step-evidence.json").read_bytes())
+    entry = refs["steps"][0]
+    entry["screenshots"] = (entry["screenshots"] if mixed else []) + [{"missing_reason": "see-original"}]
+    return source, doc, refs
+
+
+def _index(source, doc, refs):
+    from scripts.ui_test_core.case_delivery import project_bindings
+    from scripts.ui_test_core.evidence_query import index_stage
+    write(source, doc)
+    write(source.parent / "step-evidence.json", dict(refs, source_sha256=digest(source)))
+    meta, bindings = project_bindings(source, doc)
+    return index_stage(meta, bindings=bindings)
+
+
+def test_declared_missing_capture_preserves_independent_values_and_gap(tmp_path):
+    from scripts.ui_test_core.evidence_query import query_history
+    for mixed in (False, True):
+        root = tmp_path / str(mixed)
+        source, doc, refs = _missing_capture(root, mixed=mixed)
+        index = _index(source, doc, refs)
+        history = query_history([index], {})
+        gap, = index["gaps"]
+        assert gap["code"] == "missing_screenshot" and gap["missing_reason"] == "capture unavailable"
+        assert gap["pointer"] == f"/cases/0/steps/0/images/{int(mixed)}"
+        assert gap["path"] == str(source) and history["gaps"] == [gap]
+        assert history["actions_taken"] == index["actions_taken"] == 0
+        assert history["hits"][0]["gaps"] == [gap]
+        for current, later in (index["items"], history["hits"]):
+            assert current["status"] == current["result_status"] == "passed"
+            assert current["actual"] is False and later["result_status"] == "not-executed"
+            assert [s["verified"] for s in current["screenshots"]] == ([True] if mixed else [])
+        (root / "values.json").write_bytes(b"[]")
+        changed = query_history([index], {})
+        assert "digest_mismatch" in {g["code"] for g in changed["gaps"]}
+        assert changed["hits"][0]["result_status"] == "pending"
+
+
+def test_declared_missing_capture_cannot_hide_invalid_evidence(tmp_path):
+    for error in ("owner", "object", "absent", "blank", "forged", "onsite", "omitted", "extra",
+                  "mismatch", "deleted", "changed", "required"):
+        source, doc, refs = _missing_capture(tmp_path / error, mixed=True)
+        step = doc["cases"][0]["steps"][0]
+        image = step["images"][1]
+        shots = refs["steps"][0]["screenshots"]
+        if error == "owner":
+            image["attempt_ref"] = "other"
+        elif error == "object":
+            image["object_ref"] = "other"
+        elif error == "absent":
+            del image["missing_reason"]
+        elif error == "blank":
+            image["missing_reason"] = " "
+        elif error == "forged":
+            image.update(step["images"][0])
+        elif error == "onsite":
+            image["onsite"] = dict(decision="verified")
+        elif error == "omitted":
+            del shots[1]["missing_reason"]
+        elif error == "extra":
+            shots.append(dict(shots[1]))
+        elif error == "mismatch":
+            step["images"][0]["path"] = "wrong.png"
+        elif error == "deleted":
+            (source.parent / "screen.png").unlink()
+        elif error == "changed":
+            (source.parent / "screen.png").write_bytes(b"altered")
+        elif error == "required":
+            step["results"][0]["assertion"] = dict(tool="take_screenshot")
+        index = _index(source, doc, refs)
+        assert index["gaps"], error
+        row = index["items"][0]
+        assert row["result_status"] == "pending" and row["actual"] is None, error
+
+
 def test_wrong_plan_rejected(tmp_path):
     source = sample(tmp_path)
     plan = tmp_path / "input.json"

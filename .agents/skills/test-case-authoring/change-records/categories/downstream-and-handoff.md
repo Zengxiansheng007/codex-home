@@ -356,3 +356,13 @@ Track source semantics and technical handoff changes in this category.
 - Impact: 不更改执行报告、合并权限或业务执行职责。
 - Validation: 见详情中的隔离验收与回归。
 - Detail record: [CR-20261220-003](../entries/2026/2026-12/CR-20261220-003-stage-records.md)
+
+### CR-20261229-347 - 写稿回流仅复核已保存的补探原件
+
+- Section changed: downstream-and-handoff
+- Before: 手动启动时用回调重演已保存回执，难以区分复核与派发。
+- After: 返回受限事实及停点，重开时只读回执。
+- Why: UI-TEST #200，T60。
+- Impact: P1 写稿前查询与回流。
+- Validation: green3.log、green4.log、affected.log
+- Detail record: [CR-20261229-347](../entries/2026/2026-12/CR-20261229-347-predraft.md)

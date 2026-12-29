@@ -1,10 +1,13 @@
 """Acquire pre-draft facts from published P0 stages; never click or invoke a model here."""
 import hashlib
 import json
+import sqlite3
 from pathlib import Path
 from copy import deepcopy
 
 from .evidence_query import query_history
+from .result_checks import same_value
+from .task_journal import TaskJournal, packed
 
 
 def read_receipt(ref):
@@ -18,88 +21,178 @@ def read_receipt(ref):
     return json.loads(data)
 
 
-def _probe(stages, plan, executor, approval):
+def _reserve(job, approval):
+    """Keep the pre-draft dispatch in the source project's existing operation journal format."""
+    source = job["direct_source"]
+    project = Path(source["directory"])
+    if project.parent.name != "运行" or not project.is_dir():
+        raise ValueError("No project for a durable dispatch")
+    journal_path = project.parent.parent / "p1-probe.sqlite3"
+    if journal_path.resolve().parent != project.parent.parent:
+        raise ValueError("Invalid journal path")
+    identity = {k: job[k] for k in ("project", "environment", "module", "case_id", "step_id")}
+    identity.update({k: source[k] for k in ("run_id", "attempt_id", "source_branch_id")})
+    operation = hashlib.sha256(packed(identity).encode()).hexdigest()
+    grant = dict(task=operation, project=job["project"], environment=job["environment"],
+                 target=job["step_id"], role="p1-probe", policy="pre-draft-read",
+                 plan=approval["sha256"], task_plan=operation, allowed=[operation],
+                 run=source["run_id"], attempt=source["attempt_id"], strategy=job["strategy"],
+                 model_scope=job.get("model_scope"))
+    journal = TaskJournal(journal_path, grant)
+    reservation = journal.begin(operation)
+    journal.dispatch(reservation)
+    return journal, reservation
+
+
+def _probe(stages, plan, executor, approval, saved):
     if not plan:
         return {}, [], {}, 0
     decision = read_receipt(approval)
-    ok = (decision.get("action") == "probe" and str(decision.get("reply") or "").strip()
-          and decision.get("scope") == plan)
-    if not ok or not executor:
+    ok = (decision.get("action") == "probe" and isinstance(decision.get("reply"), str)
+          and decision["reply"].strip() and same_value(decision.get("scope"), plan))
+    if not ok or (saved is None and not callable(executor)):
         return {}, [{"code": "executor_required" if ok else "approval_required",
                      "step_id": plan[0]["steps"][0]}], {}, 0
     found, captures, stops = {}, {}, []
     old = {stage["run_id"] for stage in stages}
-    actions = 0
+    actions, blocked = 0, set()
     for job in plan:
         key = job["id"]
+        users = {item["case_id"] for item in job["selection"]}
+        if blocked & users:
+            stops.append(dict(code="dependency_blocked", id=key, step_id=job["step_id"]))
+            blocked.update(users)
+            continue
+        rows, count, verified = [], None, False
         try:
-            delivery = executor(deepcopy(job))
+            if saved is None:
+                journal, reservation = _reserve(job, approval)
+            elif key not in saved:
+                raise ValueError("No original dispatch")
+        except (OSError, ValueError, sqlite3.Error):
+            stops.append(dict(code="dispatch_not_reserved", id=key, step_id=job["step_id"]))
+            blocked.update(users)
+            continue
+        captures[key] = None
+        try:
+            delivery = saved[key] if saved is not None else executor(deepcopy(job))
             captures[key] = delivery
-            scope = {k: job[k] for k in ("project", "module", "environment", "version", "case_id")}
-            rows = [h for h in query_history([delivery], {})["hits"] if h["status"] != "not-executed"]
-            actions += len(rows)
+            if not isinstance(delivery, dict) or delivery.get("kind") != "ui-test.stage-index.v1":
+                raise ValueError("Missing sealed stage")
+            history = query_history([delivery], {})
+            rows = [h for h in history["hits"] if h["status"] != "not-executed"]
             attempts = {(r["run_id"], r["attempt_id"], r["source_branch_id"]) for r in rows}
-            if (len(attempts) == 1 and rows[0]["run_id"] not in old
-                    and [r["step_id"] for r in rows] == job["steps"]
-                    and all(_usable(r) and all(r[k] == v for k, v in scope.items()) for r in rows)):
-                hit = dict(rows[-1], arrival_evidence=rows[:-1])
-                if (hit["actual"] == job["criterion"]
-                        and all(hit[k] == job[k] for k in ("object_ref", "page", "action") if k in job)):
-                    found[key] = hit
-                    old.add(hit["run_id"])
-                    continue
-        except (OSError, ValueError, KeyError, TypeError):
-            rows = []
-        stops.append(dict(code="probe_unverified", id=key, step_id=job["step_id"], observed=rows))
-        return found, stops, captures, actions
+            if len(attempts) == 1 and rows[0]["run_id"] not in old:
+                count = history["observed_actions"] or None
+                verified = (count == len(job["steps"]) and [r["step_id"] for r in rows] == job["steps"]
+                            and all(_usable(r) and r["action_count"] == 1
+                                    and job["version"] in (r["version"], r["case_version"])
+                                    and _matches(r, job, ("project", "module", "environment", "case_id",
+                                                          "branch_id", "source_branch_id")) for r in rows)
+                            and _matches(rows[-1], job, _TARGET)
+                            and same_value(rows[-1]["actual"], job["criterion"]))
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            count = None
+        if saved is None:
+            receipt = dict(approval_sha256=approval["sha256"], count=count)
+            if count is None:
+                journal.record(reservation, "unknown", receipt)
+            else:
+                journal.record(reservation, "triggered", receipt)
+                journal.record(reservation, "verified" if verified else "failed",
+                               dict(receipt, run_id=rows[0]["run_id"]))
+        actions = None if count is None or actions is None else actions + count
+        if not verified:
+            stops.append(dict(code="probe_unverified", id=key, step_id=job["step_id"], observed=rows))
+            blocked.update(users)
+            continue
+        found[key] = dict(rows[-1], arrival_evidence=rows[:-1])
+        old.add(rows[-1]["run_id"])
     return found, stops, captures, actions
 
+
+_ORIGIN = ("run_id", "attempt_id", "source_branch_id", "branch_id", "case_version",
+           "execution_version", "case_plan_sha256")
+_TARGET = ("object_id", "object_ref", "page", "action", "result_id")
+
+
+def _matches(row, fact, fields):
+    return all(same_value(row.get(k), fact[k]) for k in fields if k in fact)
 
 
 def _usable(hit):
     return (hit["status"] == "passed" and not hit["gaps"] and hit["actual"] not in (None, "")
+            and hit["page"] and (hit["object_ref"] or hit["object_id"])
+            and not hit["essential_image_missing"] and hit["result_count"] <= 1
+            and (hit["result_id"] is None and not hit["result_count"] or hit.get("result_status") == "passed")
             and all(it["verified"] for it in hit["artifacts"].values())
             and hit["screenshots"] and all(pic["verified"] for pic in hit["screenshots"]))
+
+
+def _anchor(row):
+    return dict(run_id=row["run_id"], attempt_id=row["attempt_id"], branch_id=row["branch_id"],
+                source_branch_id=row["source_branch_id"], version=row["version"],
+                case_version=row["case_version"], case_plan_sha256=row["case_plan_sha256"],
+                directory=str(Path(row["artifacts"]["stage.json"]["path"]).parent),
+                originals={k: ref["sha256"] for k, ref in row["artifacts"].items()})
 
 
 def _inventory(request):
     scope = {k: request[k] for k in ("project", "environment", "module")}
     if not all(scope.values()) or not request["version"] or request["strategy"] not in ("explore", "explore-chrome"):
         raise ValueError("Pin a module, reviewed version, environment and executor")
-    history = query_history(request["sources"], dict(scope, level="P0"))
-    rows = history["hits"]
+    history = query_history(request["sources"], scope)
     facts = {f["id"]: f for f in request["facts"]}
     if not facts or len(facts) != len(request["facts"]):
         raise ValueError("Expected unique facts")
-    prior, available, differences = {}, set(), {}
+    prior, anchors, differences, restricted = {}, {}, {}, {}
     for key, fact in facts.items():
         allowed = {"id", "case_id", "version", "step_id", "kind", "criterion", "arrival",
-                   "run_id", "attempt_id", "source_branch_id", "object_ref", "page", "action"}
+                   *_ORIGIN, *_TARGET}
         if (set(fact) - allowed or not key or fact.get("kind") not in {"entry", "option", "data", "read", "wait", "operation"}
                 or not fact.get("version") or not fact.get("case_id") or not fact.get("step_id")
                 or fact.get("criterion") in (None, "")):
             raise ValueError("Pin the required P0 case, step, version and fact")
-        deps = [r for r in rows if r["case_id"] == fact["case_id"] and r["version"] == fact["version"]
-                and all(r[k] == fact[k] for k in ("run_id", "attempt_id", "source_branch_id")
-                        if k in fact) and _usable(r)]
-        if deps:
-            available.add(key)
-        hits = [r for r in deps if r["step_id"] == fact["step_id"]
-                and all(r[k] == fact[k] for k in ("object_ref", "page", "action") if k in fact)]
-        if len(hits) > 1:
-            available.discard(key)  # Never choose an attempt by whether the value happens to match.
-        elif len(hits) == 1:
-            if hits[0]["actual"] == fact["criterion"]:
-                prior[key] = hits[0]
+        case = [r for r in history["hits"] if r["case_id"] == fact["case_id"]]
+        direct = [r for r in case if r["level"] == "P0"
+                  and fact["version"] in (r["version"], r["case_version"])
+                  and _matches(r, fact, _ORIGIN)]
+        # Inspect the whole original step before selecting a result or comparing a value.
+        hits = [r for r in direct if r["step_id"] == fact["step_id"]]
+        existing = [r for r in case if r["step_id"] == fact["step_id"]]
+        origins = [_anchor(r) for r in direct if _usable(r)]
+        if (origins and all(anchor == origins[0] for anchor in origins)
+                and all(type(r["action_count"]) is int and r["action_count"] >= 0 for r in direct)):
+            anchors[key] = origins[0]
+        if len(hits) == 1 and _matches(hits[0], fact, _TARGET) and _usable(hits[0]):
+            hit = hits[0]
+            anchors[key] = _anchor(hit)
+            if same_value(hit["actual"], fact["criterion"]):
+                prior[key] = hit
             else:
-                differences[key] = hits[0]
-    return facts, prior, available, history["stages"], differences
+                differences[key] = hit
+        elif existing or key not in anchors or fact["kind"] == "operation":
+            reason = ("identity_mismatch" if not hits or not any(_matches(r, fact, _TARGET) for r in hits)
+                      else "multiple_results_or_attempts" if len(hits) > 1 else "review_only")
+            restricted[key] = dict(reason=reason, observed=hits or existing or case)
+    return facts, prior, anchors, history["stages"], differences, restricted
 
 
 def collect_facts(request, *, executor=None, approval=None):
+    return _collect(request, executor, approval, None)
+
+
+def review_captures(request, captures, approval):
+    """Reopen sealed returns. This path has neither a dispatch callback nor a reservation."""
+    if type(captures) is not dict:
+        raise ValueError("Expected saved probe captures")
+    return _collect(request, None, approval, captures)
+
+
+def _collect(request, executor, approval, saved):
     if request.get("draft", {}).get("status") == "complete":
         raise ValueError("Use the selected executor's completed draft comparison and p1_handoff")
-    facts, prior, available, stages, differences = _inventory(request)
+    facts, prior, anchors, stages, differences, restricted = _inventory(request)
     items = []
     if not request["items"] or len({i["case_id"] for i in request["items"]}) != len(request["items"]):
         raise ValueError("Identify each proposed case once")
@@ -107,7 +200,7 @@ def collect_facts(request, *, executor=None, approval=None):
         needed = item["requires"]
         if not item["result_ids"] or not needed or not set(needed) <= facts.keys():
             raise ValueError("Need exact P1 results and direct facts")
-        direct = sorted({facts[k]["case_id"] for k in needed if k not in available})
+        direct = sorted({facts[k]["case_id"] for k in needed if k not in anchors})
         missing = [k for k in needed if k not in prior]
         items.append(dict(item, facts=[k for k in needed if k in prior], missing_direct=direct,
                           missing_facts=missing, status="waiting" if missing else "evidenced"))
@@ -115,26 +208,37 @@ def collect_facts(request, *, executor=None, approval=None):
              for i in items if i["missing_direct"]]
     plan = []
     for key, fact in facts.items():
-        users = [i for i in items if key in i["missing_facts"] and not i["missing_direct"]]
-        if not users:
+        if key in restricted:
+            stops.append(dict(code=restricted[key]["reason"], id=key, step_id=fact["step_id"]))
             continue
         if key in differences:
             stops.append(dict(code="observed_difference", id=key, step_id=fact["step_id"]))
             continue
+        users = [i for i in items if key in i["missing_facts"] and not i["missing_direct"]
+                 and not any(k in restricted or k in differences for k in i["requires"])]
+        if not users:
+            continue
         job = {k: request[k] for k in ("project", "module", "environment", "strategy")}
         job.update(fact, reviewed_version=request["version"], steps=[*fact.get("arrival", []), fact["step_id"]],
-                   selection=[{k: i[k] for k in ("case_id", "branch_id", "result_ids")} for i in users])
+                   selection=[{k: i[k] for k in ("case_id", "branch_id", "result_ids")} for i in users],
+                   direct_source=anchors[key],
+                   request_sha256=hashlib.sha256(packed(request).encode()).hexdigest())
+        if (not isinstance(fact.get("arrival", []), list)
+                or not all(isinstance(step, str) and step.strip() for step in job["steps"])
+                or len(set(job["steps"])) != len(job["steps"])):
+            stops.append(dict(code="unsafe_arrival", id=key, step_id=fact["step_id"]))
+            continue
         if request["strategy"] == "explore" and not request.get("model_scope"):
             stops.append(dict(code="model_scope_required", step_id=fact["step_id"]))
             continue
         if request["strategy"] == "explore":
             job["model_scope"] = request["model_scope"]
         plan.append(job)
-    results, halted, captures, calls = _probe(stages, plan, executor, approval)
+    results, halted, captures, calls = _probe(stages, plan, executor, approval, saved)
     for item in items:
         item["facts"] = [k for k in item["requires"] if k in prior or k in results]
         item["missing_facts"] = [k for k in item["requires"] if k not in item["facts"]]
         if not item["missing_direct"] and not item["missing_facts"]:
             item["status"] = "evidenced"
     return dict(schema_version=1, items=items, prior=prior, stages=stages, probe_plan=plan, probe_results=results,
-                differences=differences, captures=captures, stops=stops+halted, actions_taken=calls)
+                restricted=restricted, differences=differences, captures=captures, stops=stops+halted, actions_taken=calls)
