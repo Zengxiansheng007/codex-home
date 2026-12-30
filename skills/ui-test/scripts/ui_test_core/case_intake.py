@@ -257,6 +257,7 @@ def _execution_fields(source, key, request, references, gaps):
 
 
 def _checks(step, key, module, gaps):
+    from .result_checks import same_value
     checks = step.get("checks", [])
     claims = step["expected"] if isinstance(step.get("expected"), list) else [step.get("expected")]
     ids, covered, resolved = set(), [], []
@@ -271,7 +272,7 @@ def _checks(step, key, module, gaps):
             continue
         ids.add(name)
         claim = check.get("claim", check["expected"])
-        if claim not in claims and not (check.get("supplement") and step.get("ref")):
+        if not any(same_value(claim, c) for c in claims) and not (check.get("supplement") and step.get("ref")):
             gaps.append(f"{key}: result {name} not bound to an expected claim")
         covered.append(claim)
         row = dict(target=step.get("target"), area=module, wait=step.get("wait"), compare="equal")
@@ -279,7 +280,7 @@ def _checks(step, key, module, gaps):
         if not all(row.get(k) for k in ("target", "area", "wait", "compare")):
             gaps.append(f"{key}: missing read conditions for {name}")
         resolved.append(row)
-    if any(claim not in covered for claim in claims):
+    if any(not any(same_value(claim, c) for c in covered) for claim in claims):
         gaps.append(key + ": uncovered expected result")
     step["checks"] = resolved
 

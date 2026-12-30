@@ -7,6 +7,21 @@ const crypto = require('node:crypto');
 const {bindCaseStep} = require('../scripts/case_readback.cjs');
 process.env.UI_TEST_CASE_ADAPTER = path.resolve(__dirname, '..');
 
+test('missing field cannot replace an already observed failure', async () => {
+  const {withFieldReadback} = require('../scripts/field_readback.cjs');
+  const field = {id:'qty', area:'Stock', areaSelector:'form', selector:'#qty',
+    wait:'visible', target:'Quantity', expected:2};
+  const page = {locator:()=>({evaluateAll:async()=>({controls:0,gap:'not visible'})})};
+  for (const [status, expected] of [['failed','failed'],['passed','blocked']]) {
+    const observe = withFieldReadback(async()=>({status,actual_result:'original response'}),
+      'explore',()=>[field]);
+    const result = await observe(page,{});
+    assert.equal(result.status,expected);
+    assert.match(result.actual_result,/original response.*qty.*not visible/);
+    assert.equal(Object.hasOwn(result.field_facts[0],'value'),false);
+  }
+});
+
 test('wrong source or missing fields stop before dispatch', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'case-plan-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
@@ -66,10 +81,10 @@ test('text selector is never a label', {skip:!process.env.EX02_PLAYWRIGHT}, asyn
   assert.equal(fact.value,'7');
 });
 
-test('bind dynamic checks before any action using the session values', t => {
+function dynamicPlan(t,strategy) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'dynamic-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
-  const plan = {schema_version:'case-plan.v1',gaps:[],strategy:'explore',selection:['stock'],version:'v1',
+  const plan = {schema_version:'case-plan.v1',gaps:[],strategy,selection:['stock'],version:'v1',
     cases:[{id:'stock',steps:[{id:'inspect',target:'amount',wait:'visible',
       checks:[{id:'amount',expected:'$qty',target:'amount',wait:'visible',area:'shop'}]}]}], sources:{}, originals:{}};
   for (const key of ['markdown','agent']) {
@@ -82,6 +97,11 @@ test('bind dynamic checks before any action using the session values', t => {
     'import sys,json,hashlib;print(hashlib.sha256(json.dumps(json.load(sys.stdin),sort_keys=True).encode()).hexdigest())'],
     {input:JSON.stringify(plan),encoding:'utf8'}).trim();
   fs.writeFileSync(path.join(root,'plan.json'),JSON.stringify({plan}));
+  return root;
+}
+
+test('bind dynamic checks before any action using the session values', t => {
+  const root = dynamicPlan(t,'explore');
   const bind = values=>bindCaseStep({project:root, planFile:'plan.json', caseId:'stock',stepId:'inspect',
     runId:'r',attemptId:'t',branchId:'inventory',strategy:'explore',values,
     fields:[{id:'amount'}],observeStep:()=>assert.fail('dispatched')});
@@ -90,3 +110,27 @@ test('bind dynamic checks before any action using the session values', t => {
   assert.equal(metadata.result_checks[0].expected,0);
   assert.deepEqual(metadata.case_binding.values,{qty:0});
 });
+
+for (const strategy of ['explore','explore-chrome']) {
+  test(strategy+' binds native checks without constructing a second reader', t => {
+    const root = dynamicPlan(t, strategy);
+    const args={project:root,planFile:'plan.json',caseId:'stock',stepId:'inspect',
+      runId:'run',attemptId:'try1',branchId:'inventory',objectId:'sku-01',
+      strategy,values:{qty:0},native:true};
+    const {metadata,readback}=bindCaseStep(args);
+    assert.equal(readback, undefined);
+    assert.deepEqual(metadata.case_binding,{plan_file:'plan.json',case_id:'stock',
+      branch_id:'inventory',object_id:'sku-01',values:{qty:0}});
+    assert.equal(metadata.result_checks[0].expected,0);
+    assert.equal(metadata.result_checks[0].id,'amount');
+    assert.throws(()=>bindCaseStep({...args, native:false}),/E_CASE_CHECKS/);
+    assert.throws(()=>bindCaseStep({...args, native:'yes'}),/E_CASE_CHECKS/);
+    assert.throws(()=>bindCaseStep({...args,fields:[{id:'amount'}]}),/E_CASE_CHECKS/);
+    assert.throws(()=>bindCaseStep({...args,observeStep:()=>{}}),/E_CASE_CHECKS/);
+    assert.throws(()=>bindCaseStep({...args, values:{}}),/Missing dynamic value/);
+    assert.throws(()=>bindCaseStep({...args, runId:''}),/E_CASE_ATTEMPT/);
+    assert.throws(()=>bindCaseStep({...args, strategy:'other'}),/E_CASE_PLAN_IDENTITY/);
+    fs.appendFileSync(path.join(root,'agent'),'changed');
+    assert.throws(()=>bindCaseStep(args),/E_CASE_SOURCE_CHANGED/);
+  });
+}

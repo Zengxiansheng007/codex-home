@@ -157,7 +157,7 @@ function withFieldReadback(observeStep, strategy, fieldsOf) {
       status = 'failed';
       reason = mismatch.id + ' 已读到不符值';
     } else if (gap) {
-      if (status !== 'failed' || result.control_result?.actual?.value == null) status = 'blocked';
+      if (status !== 'failed') status = 'blocked';
       reason = gap.id + ' ' + (gap.ready === false ? '尚未就绪' : gap.gap || '无法读取');
     } else if (status === 'blocked' && result.control?.gap && result.control_result?.status === 'passed'
                && !spec.response && !spec.visible && spec.control?.label === undefined

@@ -9,3 +9,5 @@
 5. 将 directory、manual_start 作为 p1_return 放入原有 extension 的 entry_request。原 P0 审批、用例级 p1_dependencies 和人工启动约束继续有效。进入真实 build_extension 时重新读取同一回报，只有相同模块、全部直接 P0 和准确获准选区可写。模拟夹具仍分开运行。候选用例保持 not_run，写稿不授予业务执行许可。
 
 每个拟写用例的 p1_dependencies 条目必须从本批实际选区提供 point_version（已评测试点版本）、branch_id、result_ids（原顺序的独立结果序号），并同步到原启动记录的 p1_dependencies。写稿入口逐项与获准回报比对。仅有相同的用例编号或 P0 依赖不能沿用旧授权，缺失或变化时须重新核对选区和人工启动。
+
+结合 restricted 中的 observed、reason 和 stops 查看限制。仅等待依赖这些事实的项。原稿、分支、尝试或完整补探计划变化时不得复用旧批准。start_p1 只用 review_captures 回读保存的原件，不会执行新动作或领取新派发记录。无执行授权的查询不创建操作流水。

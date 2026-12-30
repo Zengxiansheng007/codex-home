@@ -94,8 +94,10 @@ def test_targeted_supplement_redispatches_full_outline_and_rechecks_the_new_orig
     assert first["branches"][1]["state"] == "untouched"
     permission = approve(tmp_path, first)
     folder = tmp_path/"second"
-    after = request_review(request,folder,approval=permission,
-                           executor=lambda plan: original(tmp_path,"probe",step="X",arrival=True))
+    def deliver(plan):
+        return original(tmp_path, "probe", step="X", arrival=True, stage_type="explore-chrome")
+
+    after = request_review(request, folder, approval=permission, executor=deliver)
     assert after["ready"] == ["low","high"]
     assert after["branches"][1]["results"][0]["observation"]["run_id"] == "probe"
     assert after["branches"][0] == first["branches"][0]
@@ -170,3 +172,23 @@ def test_manual_return_is_rechecked_at_the_actual_extension_entry(tmp_path):
     del entry["p1_dependencies"]["LOW"]["point_version"]
     with pytest.raises(ValueError, match="point"):
         build_extension(catalog,baseline,reports,entry,design,mode="simulation")
+
+
+@pytest.mark.parametrize("options", [
+    {}, {"stage_type": "explore-chrome", "level": "P2"}, {"stage_type": "explore-chrome", "branch": "other"},
+])
+def test_wrong_receipt_keeps_only_original_item_ready_on_reopen(tmp_path, options):
+    request = missing(batch(original(tmp_path, "r1")))
+    package = point_package(tmp_path/"point", {"low": "ready", "high": "ready"})
+    request.update(version=package["version"], points=package,
+                   comparisons={"low": {"1": "shared"}, "high": {"1": "extra"}})
+    for item in request["items"]:
+        item["result_ids"] = [1]
+    approval = approve(tmp_path, request_review(request, tmp_path/"first"))
+    folder = tmp_path/"second"
+    after = request_review(request, folder, approval=approval,
+                           executor=lambda _: original(tmp_path, "r2", "X", arrival=True, **options))
+    assert after["ready"] == ["low"] and "extra" in after["waiting"]["high"]
+    grant = seal(tmp_path/"manual.json", dict(action="start_p1", module="sales", version=request["version"],
+                 scope=["low"], reply="模拟启动 low", return_sha256=after["sha256"]))
+    assert [i["case_id"] for i in start_p1(folder, grant)["selection"]] == ["low"]

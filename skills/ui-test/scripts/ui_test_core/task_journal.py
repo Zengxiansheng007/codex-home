@@ -3,7 +3,7 @@
 The caller owns authorization, browser operations and observations. A process dying
 after begin leaves an unresolved action. A new executor cannot reset that action.
 """
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import json
 import sqlite3
 import uuid
@@ -68,12 +68,20 @@ class TaskJournal:
         if self.auth["strategy"] == "explore" and not self.auth.get("model_scope"):
             raise ValueError("Missing current model scope")
 
-    def begin(self, op, *, after=(), returned=None):
+    def begin(self, op, *, after=(), returned=None, conflicts=None):
         self._check(op)
         with self._transaction() as db:
             current = self._last(db,"operation",op)
             if current and current["state"] != "not-triggered":
                 raise ValueError("Already attempted or unknown: " + op)
+            if conflicts is not None:
+                # Check prior identities in the same transaction as the new reservation.
+                rows = db.execute("SELECT task,name,attempt,payload FROM events WHERE seq IN "
+                                  "(SELECT MAX(seq) FROM events WHERE kind='operation' GROUP BY task,name)")
+                for task, name, attempt, payload in rows:
+                    if (json.loads(payload)["state"] != "not-triggered"
+                            and conflicts(task, name, json.loads(attempt))):
+                        raise ValueError("Previous operation still owns this effect")
             for dep in set(after) | set(self.auth.get("dependencies",{}).get(op,())):
                 if (self._last(db,"operation",dep) or {}).get("state") != "verified":
                     raise ValueError("Unconfirmed dependency: " + dep)
@@ -110,6 +118,36 @@ class TaskJournal:
                 raise ValueError("Invalid transition or evidence")
             self._append(db,"operation",reservation["op"],dict(event,state=state,evidence=evidence,
                          triggered=event.get("triggered",False) or state=="triggered"))
+
+    @staticmethod
+    def _first_receipt(db, run_id):
+        # Older journals stored the returned run only on the final operation event.
+        for kind, payload in db.execute(
+                "SELECT kind,payload FROM events WHERE kind='operation' "
+                "OR (kind='run-receipt' AND name=?) ORDER BY seq", (run_id,)):
+            event = json.loads(payload)
+            if kind == "run-receipt":
+                return event
+            evidence = event.get("evidence") or {}
+            if isinstance(evidence, dict) and evidence.get("run_id") == run_id:
+                return {"approval_sha256": evidence.get("approval_sha256")}
+
+    def claim_receipt(self, reservation, run_id, owner):
+        """Return any prior owner, or bind a new run before checking its facts."""
+        with self._transaction() as db:
+            if self._current(db, reservation)["state"] != "dispatching":
+                raise ValueError("No current dispatch")
+            previous = self._first_receipt(db, run_id)
+            if previous is None:
+                self._append(db, "run-receipt", run_id, owner)
+            return previous
+
+    @classmethod
+    def receipt_owner(cls, path, run_id):
+        """Offline copies of old deliveries may have no journal. Never create one here."""
+        if path.is_file():
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                return cls._first_receipt(db, run_id)
 
     def confirm(self, reservation, target, policy):
         """Only for an actual confirmation dialog. Reserve before pressing OK."""

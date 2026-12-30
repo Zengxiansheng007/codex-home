@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+from .result_checks import COMPARISONS, same_value
+
 
 _FILES = ("stage.json", "observations.json", "step-evidence.json", "execution-summary.json",
           "evidence-index.json", "report.html")
@@ -26,7 +28,7 @@ def _matches(row, filters):
             time, limit = _timestamp(row["time"]), _timestamp(value)
             if (name == "since" and time < limit) or (name == "until" and time > limit):
                 return False
-        elif row.get(name) != value:
+        elif not same_value(row.get(name), value):
             return False
     return True
 
@@ -120,12 +122,55 @@ def _documents(directory, gaps):
     return files, docs
 
 
-def _screens(directory, entry, gaps):
+def _missing_reason(ref, image, identity):
+    """The publisher's see-original marker refers to this exact observation slot."""
+    if (ref != {"missing_reason": "see-original"} or not isinstance(image, dict)
+            or any(k in image for k in ("path", "sha256", "data_uri"))
+            or any(image.get(k) != v for k, v in identity.items())):
+        return None
+    reason = image.get("missing_reason")
+    if not isinstance(reason, str) or reason.strip() in ("", "see-original", "not-produced", "file-missing"):
+        return None
+    if "onsite" in image:
+        event = image["onsite"]
+        if (not isinstance(event, dict) or event.get("decision") not in ("missing", "pause")
+                or event.get("reason") != reason):
+            return None
+    return reason
+
+
+def _screens(directory, entry, step, identity, stage, gaps):
+    refs = entry.get("screenshots", [])
+    images = step.get("images", [])
+    original = directory / "observations.json"
+    if not isinstance(refs, list) or not isinstance(images, list):
+        gaps.append(_gap("image_mismatch", original))
+        return []
+    if images and len(images) != len(refs):
+        gaps.append(_gap("image_mismatch", original))
     shots = []
-    for ref in entry.get("screenshots", []):
-        shot, _ = _read(directory, ref["path"], gaps, ref.get("sha256", ""), "missing_screenshot")
+    owner = dict(identity, stage=stage)
+    owner.update({k: step[k] for k in ("object_id", "object_ref") if k in step})
+    for index, ref in enumerate(refs):
+        image = images[index] if index < len(images) else {}
+        if not isinstance(image, dict) or any(not same_value(image.get(k, v), v) for k, v in owner.items()):
+            gaps.append(_gap("image_mismatch", original))
+            image = {}
+        if not isinstance(ref, dict) or not isinstance(ref.get("path"), str) or not ref["path"]:
+            reason = _missing_reason(ref, image, identity)
+            if reason:
+                gaps.append(_gap("missing_screenshot", original, missing_reason=reason,
+                                 pointer=f'{entry["pointer"]}/images/{index}'))
+            else:
+                gaps.append(_gap("image_mismatch", original))
+            continue
+        if ("missing_reason" in ref or images and (
+                not isinstance(image.get("path"), str) or Path(image["path"]).name != Path(ref["path"]).name
+                or image.get("sha256") != ref.get("sha256") or "missing_reason" in image)):
+            gaps.append(_gap("image_mismatch", original))
+        shot, _ = _read(directory, ref["path"], gaps, ref.get("sha256") or "", "missing_screenshot")
         shots.append(shot)
-    if not shots:
+    if not refs:
         gaps.append(_gap("missing_screenshot", directory / "step-evidence.json"))
     return shots
 
@@ -207,22 +252,18 @@ def _correlate(directory, docs, key, run, case, attempt):
     return issues
 
 
-def _step_identity(directory, entry, step, key, run, issues):
+def _step_screens(directory, entry, step, key, run, stage, issues):
     identity = dict(case_id=key[0], branch_id=key[1], attempt_ref=key[2], run_id=run,
                     step_id=step["step_id"])
     if (any(entry.get(k) != v for k, v in identity.items()) or
             entry.get("status") != step.get("status")):
         issues.append(_gap("identity_mismatch", directory / "step-evidence.json"))
-    images = step.get("images", [])
-    if images:
-        expected = {(Path(ref["path"]).name, ref.get("sha256")) for ref in entry.get("screenshots", [])}
-        recorded = {(Path(ref["path"]).name, ref.get("sha256")) for ref in images}
-        if expected != recorded or any(ref.get(k, v) != v for ref in images for k, v in identity.items()):
-            issues.append(_gap("image_mismatch", directory / "observations.json"))
+    return _screens(directory, entry, step, identity, stage, issues)
 
 
 def _stage(directory, problems, context, indexed=None):
     stage_gaps = []
+    levels = {}
     files, docs = _documents(directory, stage_gaps)
     approved = None
     observed = docs["observations.json"]
@@ -230,7 +271,7 @@ def _stage(directory, problems, context, indexed=None):
         from .case_delivery import project_bindings
         from .case_intake import fingerprint
         try:
-            meta, approved = project_bindings(directory / "observations.json", observed)
+            meta, approved = project_bindings(directory / "observations.json", observed, levels=levels)
             if any(context.get(k) != v for k, v in meta.items() if k != "path"):
                 raise ValueError("invalid plan context")
             if indexed is not None and fingerprint(indexed) != fingerprint(approved):
@@ -277,6 +318,7 @@ def _stage(directory, problems, context, indexed=None):
         version = bound.get("version") or execution_version
         completed = {step["step_id"] for step in case["steps"]}
         planned = {step["step_id"]: step for step in case.get("planned_steps", [])}
+        requirements = {s["step_id"]: s for s in (case.get("original_requirements") or {}).get("steps", [])}
         work = [("steps", j, step) for j, step in enumerate(case["steps"])]
         work.extend(("planned_steps", j, step) for j, step in enumerate(case.get("planned_steps", []))
                     if step["step_id"] not in completed)
@@ -286,22 +328,40 @@ def _stage(directory, problems, context, indexed=None):
             gaps = list(case_gaps)
             shots = []
             if executed:
-                _step_identity(directory, by_pointer.get(pointer, {}), step, key, run, gaps)
-                shots = _screens(directory, by_pointer.get(pointer, {}), gaps)
+                shots = _step_screens(directory, by_pointer.get(pointer, {}), step, key, run,
+                                      observed.get("stage"), gaps)
             if not version:
                 gaps.append(_gap("unknown_version", directory / "stage.json"))
             identity = {"run_id": run, "attempt_id": key[2], "case_id": key[0],
                         "branch_id": key[1], "step_id": step["step_id"]}
             located = [{**identity, **g} for g in gaps]
             problems.extend(located)
-            refs = {image["object_ref"] for image in step.get("images", []) if image.get("object_ref")}
+            images = step.get("images")
+            sid = step["step_id"]
+            requires_page = any(part.get("evidence_required") == "original-page"
+                                for part in (step, planned.get(sid, {}), requirements.get(sid, {})))
+            full_page = any(isinstance(image, dict) and image.get("full_page") is True
+                            and image.get("path") and not image.get("missing_reason")
+                            for image in (images if isinstance(images, list) else []))
+            level = levels.get(key[0], step.get("level", case.get("level", stage.get("level", context.get("level")))))
+            refs = {image["object_ref"] for image in (images if isinstance(images, list) else [])
+                    if isinstance(image, dict) and isinstance(image.get("object_ref"), str) and image["object_ref"]}
             yield {**identity, **bound, "execution_version": execution_version, "object_id": step.get("object_id", context.get("object_id")),
                    "object_ref": step.get("object_ref") or (next(iter(refs)) if len(refs) == 1 else None),
                    "case_version": context.get("case_version"), "case_plan_sha256": context.get("case_plan_sha256"),
                    "context_ref": context.get("context_ref"), "version": version, "time": stage.get("started_at"),
+                   "stage_type": stage.get("stage_type"), "observation_stage": observed.get("stage"),
+                   "verification_actor": step.get("verification_actor"),
                    "_approved": approved,
+                   "_checks": ({c["id"]: c for c in planned.get(step["step_id"], {}).get("result_checks", [])}
+                               if approved is not None else {}),
                    "_readings": step.get("results", []) if "results" in step else None,
                    "stage_status": stage.get("status"), "attempt_status": case.get("status"),
+                   "step_reason": step.get("reason") or case.get("reason"),
+                   "level": level, "page": step.get("page") or case.get("page")
+                   or (case.get("browser_binding") or {}).get("url") or stage.get("page") or context.get("page"),
+                   "result_count": len(step.get("results") or []),
+                   "essential_image_missing": requires_page and not (full_page and shots and all(s["verified"] for s in shots)),
                    "source_branch_id": key[1], "result_id": None, "clause_ref": None,
                    "status": step.get("status") if executed else "not-executed", "pointer": pointer,
                    "action": step.get("action"), "action_count": step.get("action_count") if executed else 0,
@@ -311,7 +371,7 @@ def _stage(directory, problems, context, indexed=None):
                    "reason": step.get("reason") or case.get("reason"),
                    "stopped_before": case.get("stopped_before"),
                    "screenshots": shots, "artifacts": files, "gaps": stage_gaps + located,
-                   **{k: step.get(k, stage.get(k, context.get(k))) for k in ("project", "environment", "module", "page", "level")}}
+                   **{k: step.get(k, stage.get(k, context.get(k))) for k in ("project", "environment", "module")}}
 
 
 def _traverse(rows, scope, links, gaps):
@@ -397,8 +457,27 @@ def _result_reference(item, reading, gaps):
             fact = value[int(parts[0])]
             identity = ("run_id", "attempt_id", "case_id", "step_id", "case_plan_sha256")
             if (not isinstance(fact, dict) or fact.get("id") != item["result_id"]
-                    or any(fact.get(k) != item[k] for k in identity)):
+                    or any(not same_value(fact.get(k), item[k]) for k in identity)):
                 raise ValueError("wrong fact identity")
+            actor = reading.get("verification_actor")
+            if any(x in ("midscene", "codex") for x in
+                   (actor, fact.get("verification_actor"), item.get("verification_actor"))):
+                # History presents the authoring branch. In the host observation
+                # branch_id identifies the running branch, so the mapping is reversed.
+                tools = {"midscene": ("aiAssert",), "codex": ("take_snapshot", "take_screenshot")}
+                evidence = reading.get("assertion")
+                stage = {"codex": "explore-chrome", "midscene": "midscene"}.get(actor)
+                if (actor not in tools or fact.get("verification_actor") != actor
+                        or item.get("verification_actor") != actor
+                        or item.get("stage_type") != stage or item.get("observation_stage") != stage
+                        or fact.get("strategy") != ("explore" if actor == "midscene" else "explore-chrome")
+                        or fact.get("branch_id") != item["source_branch_id"]
+                        or fact.get("source_branch_id") != item["branch_id"]
+                        or item.get("object_id") is not None and not same_value(fact.get("object_id"), item["object_id"])
+                        or not isinstance(evidence, dict) or evidence.get("tool") not in tools[actor]
+                        or not evidence.get("execution_ref") or not same_value(fact.get("assertion"), evidence)
+                        or evidence.get("passed") is not (reading["status"] == "passed")):
+                    raise ValueError("wrong native observation")
         for part in parts:
             key = part.replace("~1", "/").replace("~0", "~")
             if isinstance(value, list):
@@ -406,20 +485,40 @@ def _result_reference(item, reading, gaps):
                     raise ValueError("invalid array index")
                 key = int(key)
             value = value[key]
-        if type(value) is not type(reading["actual"]) or value != reading["actual"]:
+        if not same_value(value, reading["actual"]):
             raise ValueError("readback mismatch")
     except (ValueError, KeyError, IndexError, TypeError):
         gaps.append(_gap("invalid_result_evidence", record["path"], result_id=item["result_id"]))
 
 
-def _reading(item, binding, readings, multiple, gaps):
+def _consistent_reading(reading, check):
+    """A sealed case result needs a value and proof together, or an explicit gap."""
+    if not check or any(k in reading and k in check and not same_value(reading[k], check[k])
+                        for k in ("source", "wait", "expected")):
+        return False
+    status, actual = reading.get("status"), reading.get("actual")
+    if status not in ("passed", "mismatch"):
+        return actual is None
+    ref = reading.get("evidence")
+    if actual is None or not isinstance(ref, dict) or not ref.get("file"):
+        return False
+    expected = check["expected"]
+    try:
+        compare = COMPARISONS[check.get("compare", "equal")]
+        matched = type(actual) is type(expected) and compare(actual, expected)
+    except (KeyError, TypeError):
+        return False
+    return matched == (status == "passed")
+
+
+def _reading(item, binding, readings, multiple, gaps, check):
     # The step status describes the whole action. A sibling result can have failed.
     item.update(result_status="pending", result_source="legacy_step", result_pointer=None)
     if item["status"] == "not-executed":
         item.update(result_status="not-executed", result_source="plan")
         return
     if readings is None:
-        if multiple:
+        if multiple or item.get("case_plan_sha256"):
             item["actual"] = None
             gaps.append(_gap("result_not_recorded", item["artifacts"]["observations.json"]["path"],
                              pointer=item["pointer"], result_id=item["result_id"]))
@@ -434,19 +533,25 @@ def _reading(item, binding, readings, multiple, gaps):
         status = reading.get("status")
         identity = {k: item[k] for k in ("run_id", "case_id", "step_id", "attempt_id", "version")}
         identity.update(attempt_ref=item["attempt_id"], branch_id=item["source_branch_id"])
-        if (all(reading.get(k, v) == v for k, v in identity.items())
+        if (all(same_value(reading.get(k, v), v) for k, v in identity.items())
+                and (not item.get("case_plan_sha256") or _consistent_reading(reading, check))
                 and status in ("passed", "mismatch", "not-ready", "not-run", "unreadable")
                 and (status not in ("passed", "mismatch") or reading.get("actual") is not None)
                 and "expected" in reading
-                and ("expected" not in binding or
-                     type(binding["expected"]) is type(reading["expected"])
-                     and binding["expected"] == reading["expected"])):
+                and ("expected" not in binding or same_value(binding["expected"], reading["expected"]))):
             item.update(result_pointer=f'{item["pointer"]}/results/{index}',
                         expected=reading["expected"], reason=reading.get("reason"),
                         result_evidence=reading.get("evidence"))
             if status in ("passed", "mismatch"):
                 _result_reference(item, reading, gaps)
-            if not gaps and not item["gaps"]:
+            # Only a separately checked case fact can survive a declared capture gap.
+            # A deleted file, a visual assertion or any other gap still blocks it.
+            proof = reading.get("assertion", {})
+            independent = (item.get("case_plan_sha256") and isinstance(proof, dict)
+                           and proof.get("tool") in (None, "take_snapshot", "aiAssert")
+                           and all(g["code"] == "missing_screenshot" and g.get("missing_reason")
+                                   for g in item["gaps"]))
+            if not gaps and (not item["gaps"] or independent):
                 item.update(result_status=status, actual=reading.get("actual"))
             return
     gaps.append(_gap(code, item["artifacts"]["observations.json"]["path"],
@@ -475,7 +580,8 @@ def _result(row, binding, problems, readings, multiple):
                 item["action_count"] = count
         except (KeyError, TypeError, ValueError):
             gaps.append(_gap("invalid_action", action["path"]))
-    _reading(item, binding, readings, multiple, gaps)
+    check = item.pop("_checks").get(binding["result_id"])
+    _reading(item, binding, readings, multiple, gaps, check)
     item["gaps"] = row["gaps"] + gaps
     problems.extend(gaps)
     return item
@@ -498,7 +604,7 @@ def _bind(rows, bindings, gaps):
             row = rows[index]
             if binding.get("version") and binding["version"] != row.get("version"):
                 issue = "version_mismatch"
-            elif row["status"] != "not-executed" and any(binding.get(k) is not None and binding[k] != row.get(k)
+            elif row["status"] != "not-executed" and any(binding.get(k) is not None and not same_value(binding[k], row.get(k))
                      for k in ("object_id", "object_ref")):
                 issue = "object_conflict"
             elif any(b["branch_id"] == binding["branch_id"] and b["result_id"] == binding["result_id"]
@@ -524,6 +630,7 @@ def _bind(rows, bindings, gaps):
                 row["gaps"] = [*row["gaps"], issue]
                 mapped.pop(index, None)
         if index not in mapped:
+            row.pop("_checks")
             yield row
         for binding in mapped.get(index, []):
             yield _result(row, binding, gaps, readings, len(mapped[index]) > 1)
@@ -541,6 +648,22 @@ def _stages(hits):
         if attempt not in stage["attempts"]:
             stage["attempts"].append(attempt)
     return list(stages.values())
+
+
+def _observed_actions(hits):
+    """Each observed step owns its count, even when it has several result rows."""
+    totals = {}
+    for row in hits:
+        if row["status"] == "not-executed":
+            continue
+        ref = row.get("action_ref")
+        action = (ref["path"], ref["key"]) if ref and "key" in ref and "path" in ref else row["pointer"]
+        key = (row["run_id"], row["case_id"], row["source_branch_id"], row["attempt_id"], action)
+        count = row["action_count"]
+        if (type(count) is not int or count < 0 or totals.setdefault(key, count) != count
+                or not row["artifacts"]["observations.json"]["verified"]):
+            return None
+    return sum(totals.values())
 
 
 def query_history(sources, scope, *, links=(), bindings=()):
@@ -578,7 +701,8 @@ def query_history(sources, scope, *, links=(), bindings=()):
     if not hits:
         gaps.append({"code": "no_match"})
     return {"schema_version": 1, "scope": dict(scope), "sources": paths,
-            "hits": hits, "stages": _stages(hits), "actions_taken": 0, "links": used, "gaps": gaps}
+            "hits": hits, "stages": _stages(hits), "actions_taken": 0, "links": used, "gaps": gaps,
+            "observed_actions": _observed_actions(hits) if hits else None}
 
 
 def index_stage(source, *, bindings=()):
@@ -593,6 +717,7 @@ def index_stage(source, *, bindings=()):
     result = query_history([{"path": original, **context}], {}, bindings=mappings)
     keys = ("case_version", "case_plan_sha256", "context_ref", "run_id", "attempt_id", "case_id", "source_branch_id", "step_id", "version",
             "branch_id", "result_id", "clause_ref", "pointer", "status", "reason", "stopped_before",
+            "level", "page", "step_reason", "essential_image_missing", "attempt_status",
             "result_pointer", "result_source", "result_evidence", "observation",
             "action", "action_count", "action_ref", "result_status", "object_ref", "object_id", "expected", "actual", "screenshots")
     files = result["stages"][0]["artifacts"] if result["stages"] else {}

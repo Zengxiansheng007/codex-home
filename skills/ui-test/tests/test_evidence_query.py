@@ -19,21 +19,21 @@ def write(path, data):
 
 
 def publish(root, run="r1", *, case="C1", page="create", step="A", version="v2",
-            obj="42", status="passed"):
+            obj="42", status="passed", stage_type="midscene", branch="main", attempt_id="1"):
     stage = root / "运行" / run
     stage.mkdir(parents=True)
     (stage / "report.html").write_text(f"<html>{run} {case}</html>", encoding="utf-8")
     (stage / "screen.png").write_bytes(b"image-" + run.encode())
-    owner = {"case_id": case, "branch_id": "main"}
-    attempt = {"attempt_ref": "1", "status": "observed"}
-    key = {**owner, "attempt_ref": "1"}
-    meta = {"stage": "midscene", "run_id": run}
+    owner = {"case_id": case, "branch_id": branch}
+    attempt = {"attempt_ref": attempt_id, "status": "observed"}
+    key = {**owner, "attempt_ref": attempt_id}
+    meta = {"stage": stage_type, "run_id": run}
     planned = [{"step_id": step, "action": "read"}, {"step_id": "later", "action": "wait"}]
     shot = {"path": "screen.png", "sha256": digest(stage / "screen.png")}
     actual = {"step_id": step, "action": "read", "page": page, "status": status,
               "actual_result": "ready", "object_id": obj, "object_ref": "same name",
               "images": [{**shot, **key, "run_id": run, "step_id": step}]}
-    write(stage / "stage.json", {"stage_id": run, "stage_type": "midscene",
+    write(stage / "stage.json", {"stage_id": run, "stage_type": stage_type,
           "started_at": "2026-02-01T10:00:00Z", "module": "sales", "project": "shop",
           "environment": "qa", "cases": [{**owner, "attempts": [{**attempt, "version": version}]}]})
     write(stage / "observations.json", {**meta, "cases": [{**key, "run_id": run,
